@@ -1,0 +1,45 @@
+name: Publish to Open VSX
+# When a release is published on the public repo, send its attached .vsix to
+# the Open VSX Registry, where Cursor, Windsurf, VSCodium and other editors
+# built on VS Code get their extensions. It is its own workflow, so it never
+# touches the VS Code Marketplace one. Signing in uses the OVSX_PAT secret while
+# that secret exists. Once it is deleted, Open VSX trusted publishing takes over
+# with nothing to change here: GitHub vouches for this workflow, and Open VSX
+# hands it a short-lived token (the repository must be registered as a trusted
+# publisher on the extension's Open VSX page first, which exists after the first
+# publish).
+# The package is built for one platform (win32-x64). ovsx uploads the file as it
+# is and Open VSX reads the platform from inside it, so no --target is given.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to publish, such as v0.2.0
+        required: true
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  publish:
+    if: github.repository == 'clumsyboss/awaydesk'
+    runs-on: ubuntu-latest
+    env:
+      OVSX_PAT: ${{ secrets.OVSX_PAT }}
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Download the release's .vsix
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: |
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.vsix' --dir dist
+          test "$(ls dist/*.vsix | wc -l)" = "1" || { echo "The release must carry exactly one .vsix"; exit 1; }
+      - name: Make sure the publisher name exists on Open VSX
+        if: env.OVSX_PAT != ''
+        run: npx --yes ovsx@1.4.0 create-namespace clumsyboss || echo "The name exists already, or could not be created. The next step will tell."
+      - name: Publish to Open VSX
+        run: npx --yes ovsx@1.4.0 publish --packagePath dist/*.vsix

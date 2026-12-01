@@ -1,0 +1,101 @@
+{
+  "name": "awaydesk",
+  "displayName": "Awaydesk: Remote AI Hub",
+  "description": "Use your Claude Code chats on your PC from your phone, tablet or laptop. Windows, free, no sign-up. Not affiliated with Anthropic.",
+  "version": "0.2.0",
+  "publisher": "clumsyboss",
+  "private": true,
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/clumsyboss/awaydesk.git"
+  },
+  "scripts": {
+    "vscode:uninstall": "node ./scripts/uninstall.js",
+    "test": "node test/run.js",
+    "package": "node build.js"
+  },
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "AI",
+    "Other"
+  ],
+  "keywords": [
+    "claude",
+    "claude code",
+    "remote access",
+    "remote",
+    "tablet",
+    "laptop",
+    "mobile",
+    "away from desk",
+    "awaydesk"
+  ],
+  "extensionKind": [
+    "ui"
+  ],
+  "main": "./extension.js",
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "awaydesk.setUp",
+        "title": "Set up",
+        "category": "Awaydesk"
+      },
+      {
+        "command": "awaydesk.showStatus",
+        "title": "Show status",
+        "category": "Awaydesk"
+      },
+      {
+        "command": "awaydesk.start",
+        "title": "Start",
+        "category": "Awaydesk"
+      },
+      {
+        "command": "awaydesk.stop",
+        "title": "Stop",
+        "category": "Awaydesk"
+      },
+      {
+        "command": "awaydesk.pair",
+        "title": "Remote access",
+        "category": "Awaydesk"
+      },
+      {
+        "command": "awaydesk.openLog",
+        "title": "Open log",
+        "category": "Awaydesk"
+      },
+      {
+        "command": "awaydesk.removeEverything",
+        "title": "Remove everything",
+        "category": "Awaydesk"
+      },
+      {
+        "command": "awaydesk.remoteAccess",
+        "title": "Remote access (for the Switcher)",
+        "category": "Awaydesk"
+      }
+    ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "awaydesk.remoteAccess",
+          "when": "false"
+        }
+      ]
+    }
+  },
+  "extensionDependencies": [
+    "clumsyboss.account-switcher-claude-code"
+  ],
+  "devDependencies": {
+    "@vscode/vsce": "^4.1.1"
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "name": "hub-pipe",
+  "version": "0.2.0",
+  "private": true,
+  "license": "MIT",
+  "description": "The relay: passes sealed TLS between a phone and a PC without opening it.",
+  "main": "src/main.js",
+  "bin": {
+    "hubpipe": "src/cli.js"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test --test-concurrency=1 \"test/**/*.test.js\""
+  },
+  "dependencies": {
+    "acme-client": "^5.4.0",
+    "ws": "^8.23.0"
+  }
+}

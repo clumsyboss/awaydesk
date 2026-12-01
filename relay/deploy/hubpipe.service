@@ -1,0 +1,70 @@
+[Unit]
+Description=hub-pipe relay (passes sealed TLS between phones and PCs)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=hubpipe
+Group=hubpipe
+Environment=NODE_ENV=production
+Environment=HUBPIPE_CONFIG=/etc/hubpipe/config.json
+ExecStart=/usr/bin/node /opt/hubpipe/current/src/cli.js run
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=15
+KillSignal=SIGTERM
+LimitNOFILE=65536
+
+# Ceilings, so an attack on the relay cannot starve the rest of a shared
+# server. Memory: a held TLS connection takes about 40 KB (measured), so the
+# default cap of 6,000 connections (limits.maxConnections) is about 240 MB,
+# plus about 70 MB for the program and room for data in flight: inside 768 MB.
+# Above MemoryHigh the kernel reclaims hard, at MemoryMax only the relay is
+# killed and systemd starts it again. Tasks: Node uses about
+# a dozen threads. CPU: at most one and a half cores, and a lower share than
+# other services when the machine is busy. Tune after a load test.
+MemoryHigh=768M
+MemoryMax=1G
+MemorySwapMax=0
+TasksMax=64
+CPUQuota=150%
+CPUWeight=50
+
+# Ports below 1024 (443, 80) without root, if the config asks for them, and nothing else.
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=yes
+
+# The file system is read-only except the state folder and the admin socket.
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+StateDirectory=hubpipe
+StateDirectoryMode=0700
+RuntimeDirectory=hubpipe
+RuntimeDirectoryMode=0700
+ReadWritePaths=/var/lib/hubpipe
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+ProtectProc=invisible
+ProcSubset=pid
+RemoveIPC=yes
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,50 @@
+{
+  "name": "remote-cc-hub",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Every Claude Code chat on your PC, from any device.",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "build": "npm --prefix web run build",
+    "postinstall": "cd web && npm install && npm run build",
+    "test": "node test/run.js",
+    "hooks:install": "node src/hooks.js install",
+    "hooks:uninstall": "node src/hooks.js uninstall",
+    "hooks:status": "node src/hooks.js status",
+    "https:on": "node src/https.js on",
+    "https:off": "node src/https.js off",
+    "https:status": "node src/https.js status",
+    "start:bg": "node src/autostart.js start",
+    "stop": "node src/autostart.js stop",
+    "status": "node src/autostart.js status",
+    "autostart:on": "node src/autostart.js on",
+    "autostart:off": "node src/autostart.js off",
+    "pair": "node src/devices.js pair",
+    "devices": "node src/devices.js list",
+    "pipe:setup": "node src/pipe/setup.js setup",
+    "pipe:status": "node src/pipe/setup.js status",
+    "pipe:on": "node src/pipe/setup.js on",
+    "pipe:off": "node src/pipe/setup.js off",
+    "pipe:link": "node src/pipe/setup.js link",
+    "pipe:reset": "node src/pipe/setup.js reset",
+    "pipe:forget": "node src/pipe/setup.js forget",
+    "remove": "node src/remove.js",
+    "assemble": "node scripts/assemble.js"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/clumsyboss/awaydesk.git"
+  },
+  "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "^0.3.316",
+    "acme-client": "^5.4.0",
+    "web-push": "^3.6.7",
+    "ws": "^8.22.1"
+  },
+  "devDependencies": {
+    "jsqr": "^1.4.0",
+    "pngjs": "^7.0.0"
+  }
+}

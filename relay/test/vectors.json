@@ -1,0 +1,38 @@
+{
+  "about": "Shared test vectors for hub-pipe contract v1. TEST KEY ONLY, never use for anything real. Made by scripts/make-vectors.js.",
+  "domain": "pipe.test",
+  "relayHost": "relay.pipe.test",
+  "key": {
+    "seedHex": "b1f2071b6aa1db4012ba6a5fac0eb72a96b0c2bdb8f7b0705936aa44cbc937c8",
+    "privateKeyPkcs8Pem": "-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEILHyBxtqodtAErpqX6wOtyqWsMK9uPewcFk2qkTLyTfI\n-----END PRIVATE KEY-----\n",
+    "pub": "3Y2ZtzqkdaD6eBMwwEMme5PwJY7VK_-5zdgIyKS8DZ4",
+    "sha256OfPubHex": "3a002db7baab1bb891ea3902c5aa22836ae6295ec8525c1b74455b0e83fd41c9",
+    "pcid": "hiac3n52vmn3repkhebm"
+  },
+  "label": {
+    "label": "uthunzo7ya2bb556w4yc7u4riu",
+    "labelHash": "30d34d7fb68ce3b837a36d323ec358aca94c1431ddd4634082e2307f80079ca3",
+    "pcHost": "uthunzo7ya2bb556w4yc7u4riu.hiac3n52vmn3repkhebm.pipe.test",
+    "certName": "*.hiac3n52vmn3repkhebm.pipe.test"
+  },
+  "signIn": {
+    "nonce": "cdE2EEH0JCIuBrULYx1dcUnkM1EdIrYWXsqyYrEhYUk",
+    "signedString": "hubpipe-control-v1\nrelay.pipe.test\nhiac3n52vmn3repkhebm\ncdE2EEH0JCIuBrULYx1dcUnkM1EdIrYWXsqyYrEhYUk",
+    "signedStringHex": "687562706970652d636f6e74726f6c2d76310a72656c61792e706970652e746573740a68696163336e3532766d6e337265706b6865626d0a63644532454548304a4349754272554c5978316463556e6b4d31456449725957587371795972456859556b",
+    "sig": "I01QGJxHimPbwI0WsPbIBtn3-6uEs5KhwJuUHpxIYsvhZsEgAfhr1w1S3_v6OzEt6dcCnpMU7L6ZKxFl-I8sCw"
+  },
+  "start": {
+    "ipv4": {
+      "address": "203.0.113.7",
+      "port": 51234,
+      "stream": 1,
+      "hex": "485053310000c82200000000000000000000ffffcb00710700000001"
+    },
+    "ipv6": {
+      "address": "2001:db8::1:2",
+      "port": 443,
+      "stream": 16909060,
+      "hex": "48505331010001bb20010db800000000000000000001000201020304"
+    }
+  }
+}

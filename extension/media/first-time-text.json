@@ -1,0 +1,38 @@
+{
+  "version": "1",
+  "title": "What Remote access is",
+  "lead": "It connects your phone, tablet or laptop to your own PC. Nothing else.",
+  "points": [
+    {
+      "bold": "Everything stays on your PC.",
+      "text": " Your chats, files and Claude logins never leave it. Claude runs on your PC, on the accounts you signed in to there."
+    },
+    {
+      "bold": "Only your own devices get in.",
+      "text": " Only a device you have connected can sign in, and it can do only what you could do sitting at your PC."
+    },
+    {
+      "bold": "We do not see your data.",
+      "text": " Everything between your device and your PC is encrypted from end to end, and the key never leaves your PC."
+    },
+    {
+      "bold": "No sign-up, no account.",
+      "text": " We keep no names, email addresses or internet addresses. Our servers know your PC only as a random number, and see when it is connected and how much data passes."
+    },
+    {
+      "bold": "You stay in control.",
+      "text": " Turn Remote access off, remove a device or reset your address at any time. \"Disable Awaydesk\" switches everything off, and can delete this PC's record on our servers at once."
+    },
+    {
+      "bold": "Fair use.",
+      "text": " New slots are limited each week, and each PC may pass 2 GB a day. A PC used to harm others is switched off."
+    }
+  ],
+  "notAnthropic": {
+    "bold": "Not made by Anthropic.",
+    "text": " An independent tool, not affiliated with or endorsed by Anthropic. It uses your own Claude subscription on your own PC, and your use of Claude stays under Anthropic's terms."
+  },
+  "more": "Read the full details",
+  "tick": "I understand and would like to connect a device",
+  "button": "Continue"
+}

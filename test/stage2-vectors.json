@@ -1,0 +1,342 @@
+{
+  "about": "Shared test vectors for hub-stage2-contract.md (v2, section 12). TEST KEYS ONLY, made from fixed test seeds, never use for anything real. Made by claude-hub scripts/make-stage2-vectors.js. Open points: plans/hub-stage2-p1-notes.md, \"The contract does not say\".",
+  "domain": "pipe.test",
+  "issuerHost": "issuer.pipe.test",
+  "relayHost": "relay.pipe.test",
+  "t0": 1795694400000,
+  "rules": {
+    "base64url": "RFC 4648 section 5, no padding, canonical: decode, re-encode, refuse when not the same string",
+    "pcid": "lowercase base32 (RFC 4648, no padding) of the first 100 bits of SHA-256 over the raw 32-byte Ed25519 public key",
+    "requestSignedText": "\"hubissuer-v1\\n\" + issuerHost + \"\\n\" + lower-case hex SHA-256 of the UTF-8 bytes of payload; Ed25519 with the PC key over its UTF-8 bytes",
+    "passSignedText": "\"hubpipe-pass-v1\\n\" + pass (the base64url string); Ed25519 with the issuer pass key over its UTF-8 bytes",
+    "csr": "the CSRs are kept from the previous file (ECDSA is not deterministic); --new-csr makes them again"
+  },
+  "pc": {
+    "seedHex": "75aa3bbd307dbccdea21fb63410522cec402c391fa33aae145334cf89a1299f6",
+    "privateKeyPkcs8Pem": "-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEIHWqO70wfbzN6iH7Y0EFIs7EAsOR+jOq4UUzTPiaEpn2\n-----END PRIVATE KEY-----\n",
+    "pub": "0uS5LEZFzRawrSw8MLr0ukNm3bwQUFTrtNmCzkiCBZM",
+    "sha256OfPubHex": "1064700b42770f67976c8e1e358dc87b2082d45f4227bced39298a50853df291",
+    "pcid": "cbshac2co4hwpf3mrypd",
+    "certName": "*.cbshac2co4hwpf3mrypd.pipe.test"
+  },
+  "otherPc": {
+    "seedHex": "b90ec62c4cccb56b389434316130407c1bf97620f0d23472bf26c70a9d2d09dd",
+    "privateKeyPkcs8Pem": "-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEILkOxixMzLVrOJQ0MWEwQHwb+XYg8NI0cr8mxwqdLQnd\n-----END PRIVATE KEY-----\n",
+    "pub": "l2ijQBSQlkoFt1P32Rxbh0_ziQt0qa-Xpv6mexPjtKE",
+    "sha256OfPubHex": "d384f12168f4af7f7a0090ee0ba995a8d5e3da0f3e5544815a7ac0d6efd9da21",
+    "pcid": "2ocpcili6sxx66qasdxa",
+    "certName": "*.2ocpcili6sxx66qasdxa.pipe.test"
+  },
+  "passKey": {
+    "seedHex": "ff882f7baf7c6886b5904149f85e0212104ace6b741966ba1f654e0240cb188c",
+    "privateKeyPkcs8Pem": "-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEIP+IL3uvfGiGtZBBSfheAhIQSs5rdBlmuh9lTgJAyxiM\n-----END PRIVATE KEY-----\n",
+    "pub": "Osybe1NfqBNES_hTIS4EdTzAgCUK2rAn9GUVrfQoxZs",
+    "sha256OfPubHex": "a5bab374913afc95983d1b08a471c22db49ba076d468a8ea0670322b208d64ed"
+  },
+  "strangerKey": {
+    "seedHex": "2bb203d802b52f3649354c2f7aad45e6a7ddef0cd84dcbb8e7f90794e3207cda",
+    "privateKeyPkcs8Pem": "-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEICuyA9gCtS82STVML3qtRean3e8M2E3LuOf5B5TjIHza\n-----END PRIVATE KEY-----\n",
+    "pub": "WKU29rPmcXaeJG8tZO2w6wQ2wQek1bm6VqjleDRW9TI",
+    "sha256OfPubHex": "5a0f78a216e9222b2f133f3983c5f66ace8bca28ed7871c475e8ce31dd464fcd",
+    "note": "held by nobody: signs the wrong signatures"
+  },
+  "tlsKey": {
+    "seedHex": "c1ea23d8cc96d47414cdbae1634ab1188601a1191c7a9f9d1d328a0d75dd4c6b",
+    "privateKeyPkcs8Pem": "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgweoj2MyW1HQUzbrh\nY0qxGIYBoRkcep+dHTKKDXXdTGuhRANCAAR10+a93YMs0MafTDq4G4JCxiK85aPY\nIDEzfFHo0T1+t649sBt/eoCib3NKxJzZCje5/fly89y6pCsKtGwm0zkY\n-----END PRIVATE KEY-----\n",
+    "spkiDerHex": "3059301306072a8648ce3d020106082a8648ce3d0301070342000475d3e6bddd832cd0c69f4c3ab81b8242c622bce5a3d82031337c51e8d13d7eb7ae3db01b7f7a80a26f734ac49cd90a37b9fdf972f3dcbaa42b0ab46c26d33918",
+    "spkiSha256Hex": "f4dee7f242819d5c203c0b1c2c83afa69f550145437893d3f5742887d5966342",
+    "curve": "P-256"
+  },
+  "invite": "abcdefghijklmnopqrst",
+  "csrs": [
+    {
+      "name": "csr-good",
+      "why": "exactly one DNS name, *.<pcid>.<domain>, subject empty, ECDSA P-256",
+      "names": [
+        "*.cbshac2co4hwpf3mrypd.pipe.test"
+      ],
+      "subject": "empty",
+      "keySpkiSha256Hex": "f4dee7f242819d5c203c0b1c2c83afa69f550145437893d3f5742887d5966342",
+      "pem": "-----BEGIN CERTIFICATE REQUEST-----\nMIIBBTCBrQIBADAAMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEddPmvd2DLNDG\nn0w6uBuCQsYivOWj2CAxM3xR6NE9freuPbAbf3qAom9zSsSc2Qo3uf35cvPcuqQr\nCrRsJtM5GKBLMEkGCSqGSIb3DQEJDjE8MDowCwYDVR0PBAQDAgWgMCsGA1UdEQQk\nMCKCICouY2JzaGFjMmNvNGh3cGYzbXJ5cGQucGlwZS50ZXN0MAoGCCqGSM49BAMC\nA0cAMEQCIDAL8cbrdmVEis5RC2fmswLTOuEKz+PMNNz+XibdbHEAAiAKRt9GBqOW\n6t2YivfwLe5aHVVgl5z1gAEMuQARWtFj7Q==\n-----END CERTIFICATE REQUEST-----",
+      "expect": {
+        "issuer": "accept"
+      }
+    },
+    {
+      "name": "csr-two-names",
+      "why": "a second DNS name besides *.<pcid>.<domain> (check 12)",
+      "names": [
+        "*.cbshac2co4hwpf3mrypd.pipe.test",
+        "cbshac2co4hwpf3mrypd.pipe.test"
+      ],
+      "subject": "empty",
+      "keySpkiSha256Hex": "f4dee7f242819d5c203c0b1c2c83afa69f550145437893d3f5742887d5966342",
+      "pem": "-----BEGIN CERTIFICATE REQUEST-----\nMIIBJTCBzQIBADAAMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEddPmvd2DLNDG\nn0w6uBuCQsYivOWj2CAxM3xR6NE9freuPbAbf3qAom9zSsSc2Qo3uf35cvPcuqQr\nCrRsJtM5GKBrMGkGCSqGSIb3DQEJDjFcMFowCwYDVR0PBAQDAgWgMEsGA1UdEQRE\nMEKCICouY2JzaGFjMmNvNGh3cGYzbXJ5cGQucGlwZS50ZXN0gh5jYnNoYWMyY280\naHdwZjNtcnlwZC5waXBlLnRlc3QwCgYIKoZIzj0EAwIDRwAwRAIgEFFRYqoJQaov\nFIFMOjtOEtN9t6qDXZrE1oQRtqeVMQgCIHQMFOCV+Q3Mxa1yWf/2nxjKR39c2Ah2\nspmDJeMprex0\n-----END CERTIFICATE REQUEST-----",
+      "expect": {
+        "issuer": "csr-bad"
+      }
+    },
+    {
+      "name": "csr-wrong-name",
+      "why": "one name, but the wildcard of another pcid (check 12)",
+      "names": [
+        "*.2ocpcili6sxx66qasdxa.pipe.test"
+      ],
+      "subject": "empty",
+      "keySpkiSha256Hex": "f4dee7f242819d5c203c0b1c2c83afa69f550145437893d3f5742887d5966342",
+      "pem": "-----BEGIN CERTIFICATE REQUEST-----\nMIIBBjCBrQIBADAAMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEddPmvd2DLNDG\nn0w6uBuCQsYivOWj2CAxM3xR6NE9freuPbAbf3qAom9zSsSc2Qo3uf35cvPcuqQr\nCrRsJtM5GKBLMEkGCSqGSIb3DQEJDjE8MDowCwYDVR0PBAQDAgWgMCsGA1UdEQQk\nMCKCICouMm9jcGNpbGk2c3h4NjZxYXNkeGEucGlwZS50ZXN0MAoGCCqGSM49BAMC\nA0gAMEUCIQD4yqRyfCWi2f88pozukl++N5G4quN+/rygeB7XZdT8FAIgJC+FNnNR\n+ty7iQN2HSSTDlTcOrMA4Zo33krR8y7pJKA=\n-----END CERTIFICATE REQUEST-----",
+      "expect": {
+        "issuer": "csr-bad"
+      }
+    }
+  ],
+  "requests": [
+    {
+      "name": "register",
+      "why": "a register in invite mode with the good CSR",
+      "path": "/v1/register",
+      "inputs": {
+        "issuerHost": "issuer.pipe.test",
+        "issuerNow": 1795694400000,
+        "pub": "0uS5LEZFzRawrSw8MLr0ukNm3bwQUFTrtNmCzkiCBZM",
+        "signingKey": "pc"
+      },
+      "payload": "{\"op\":\"register\",\"pcid\":\"cbshac2co4hwpf3mrypd\",\"ts\":1795694400000,\"nonce\":\"_H2-HAST4ZMDO6dBjEdBhg\",\"client\":\"claude-hub/0.3.0\",\"csr\":\"-----BEGIN CERTIFICATE REQUEST-----\\nMIIBBTCBrQIBADAAMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEddPmvd2DLNDG\\nn0w6uBuCQsYivOWj2CAxM3xR6NE9freuPbAbf3qAom9zSsSc2Qo3uf35cvPcuqQr\\nCrRsJtM5GKBLMEkGCSqGSIb3DQEJDjE8MDowCwYDVR0PBAQDAgWgMCsGA1UdEQQk\\nMCKCICouY2JzaGFjMmNvNGh3cGYzbXJ5cGQucGlwZS50ZXN0MAoGCCqGSM49BAMC\\nA0cAMEQCIDAL8cbrdmVEis5RC2fmswLTOuEKz+PMNNz+XibdbHEAAiAKRt9GBqOW\\n6t2YivfwLe5aHVVgl5z1gAEMuQARWtFj7Q==\\n-----END CERTIFICATE REQUEST-----\",\"invite\":\"abcdefghijklmnopqrst\"}",
+      "payloadSha256Hex": "10138e4e0b6b0430398db1f09eda50fcc04768ae8f0296ad8edccb2ffa0f972e",
+      "signedText": "hubissuer-v1\nissuer.pipe.test\n10138e4e0b6b0430398db1f09eda50fcc04768ae8f0296ad8edccb2ffa0f972e",
+      "signedTextSha256Hex": "543a4978120f511d6c5103fa56808eb2ae69be415ff473454f98f7d30e0775eb",
+      "sig": "XJGNkA-CVUf0IN5NjM-xewVOhc7Caw-CcMMRWTVX4iGhJhKkyqp6rlKwKFSAu9IDDo0e_eyuJrpJLhBaHAOgDQ",
+      "body": "{\"pub\":\"0uS5LEZFzRawrSw8MLr0ukNm3bwQUFTrtNmCzkiCBZM\",\"payload\":\"{\\\"op\\\":\\\"register\\\",\\\"pcid\\\":\\\"cbshac2co4hwpf3mrypd\\\",\\\"ts\\\":1795694400000,\\\"nonce\\\":\\\"_H2-HAST4ZMDO6dBjEdBhg\\\",\\\"client\\\":\\\"claude-hub/0.3.0\\\",\\\"csr\\\":\\\"-----BEGIN CERTIFICATE REQUEST-----\\\\nMIIBBTCBrQIBADAAMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEddPmvd2DLNDG\\\\nn0w6uBuCQsYivOWj2CAxM3xR6NE9freuPbAbf3qAom9zSsSc2Qo3uf35cvPcuqQr\\\\nCrRsJtM5GKBLMEkGCSqGSIb3DQEJDjE8MDowCwYDVR0PBAQDAgWgMCsGA1UdEQQk\\\\nMCKCICouY2JzaGFjMmNvNGh3cGYzbXJ5cGQucGlwZS50ZXN0MAoGCCqGSM49BAMC\\\\nA0cAMEQCIDAL8cbrdmVEis5RC2fmswLTOuEKz+PMNNz+XibdbHEAAiAKRt9GBqOW\\\\n6t2YivfwLe5aHVVgl5z1gAEMuQARWtFj7Q==\\\\n-----END CERTIFICATE REQUEST-----\\\",\\\"invite\\\":\\\"abcdefghijklmnopqrst\\\"}\",\"sig\":\"XJGNkA-CVUf0IN5NjM-xewVOhc7Caw-CcMMRWTVX4iGhJhKkyqp6rlKwKFSAu9IDDo0e_eyuJrpJLhBaHAOgDQ\"}",
+      "expect": {
+        "issuer": "accept"
+      }
+    },
+    {
+      "name": "cert",
+      "why": "a cert with the same CSR (also how a PC polls after a 202)",
+      "path": "/v1/cert",
+      "inputs": {
+        "issuerHost": "issuer.pipe.test",
+        "issuerNow": 1795694400000,
+        "pub": "0uS5LEZFzRawrSw8MLr0ukNm3bwQUFTrtNmCzkiCBZM",
+        "signingKey": "pc"
+      },
+      "payload": "{\"op\":\"cert\",\"pcid\":\"cbshac2co4hwpf3mrypd\",\"ts\":1795694400000,\"nonce\":\"NoD-mr4jVY-ONCxqKesOMg\",\"client\":\"claude-hub/0.3.0\",\"csr\":\"-----BEGIN CERTIFICATE REQUEST-----\\nMIIBBTCBrQIBADAAMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEddPmvd2DLNDG\\nn0w6uBuCQsYivOWj2CAxM3xR6NE9freuPbAbf3qAom9zSsSc2Qo3uf35cvPcuqQr\\nCrRsJtM5GKBLMEkGCSqGSIb3DQEJDjE8MDowCwYDVR0PBAQDAgWgMCsGA1UdEQQk\\nMCKCICouY2JzaGFjMmNvNGh3cGYzbXJ5cGQucGlwZS50ZXN0MAoGCCqGSM49BAMC\\nA0cAMEQCIDAL8cbrdmVEis5RC2fmswLTOuEKz+PMNNz+XibdbHEAAiAKRt9GBqOW\\n6t2YivfwLe5aHVVgl5z1gAEMuQARWtFj7Q==\\n-----END CERTIFICATE REQUEST-----\"}",
+      "payloadSha256Hex": "f77474caaca4aba5f44169f29d0b50f5c33533c2c8630b2935bec44fca871721",
+      "signedText": "hubissuer-v1\nissuer.pipe.test\nf77474caaca4aba5f44169f29d0b50f5c33533c2c8630b2935bec44fca871721",
+      "signedTextSha256Hex": "d763294dba9d2072c369e05367a9f857caf25a8580fc234491f0ac32ccbe68b9",
+      "sig": "DBdYVzoMyTFay1SdvJu6Ao9qgLDr5-67kaDQnIPKf_v7Gvt6SOlkgeyGEH--k_2VJ_B7WU_KnxKsvsNn3mJIBg",
+      "body": "{\"pub\":\"0uS5LEZFzRawrSw8MLr0ukNm3bwQUFTrtNmCzkiCBZM\",\"payload\":\"{\\\"op\\\":\\\"cert\\\",\\\"pcid\\\":\\\"cbshac2co4hwpf3mrypd\\\",\\\"ts\\\":1795694400000,\\\"nonce\\\":\\\"NoD-mr4jVY-ONCxqKesOMg\\\",\\\"client\\\":\\\"claude-hub/0.3.0\\\",\\\"csr\\\":\\\"-----BEGIN CERTIFICATE REQUEST-----\\\\nMIIBBTCBrQIBADAAMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEddPmvd2DLNDG\\\\nn0w6uBuCQsYivOWj2CAxM3xR6NE9freuPbAbf3qAom9zSsSc2Qo3uf35cvPcuqQr\\\\nCrRsJtM5GKBLMEkGCSqGSIb3DQEJDjE8MDowCwYDVR0PBAQDAgWgMCsGA1UdEQQk\\\\nMCKCICouY2JzaGFjMmNvNGh3cGYzbXJ5cGQucGlwZS50ZXN0MAoGCCqGSM49BAMC\\\\nA0cAMEQCIDAL8cbrdmVEis5RC2fmswLTOuEKz+PMNNz+XibdbHEAAiAKRt9GBqOW\\\\n6t2YivfwLe5aHVVgl5z1gAEMuQARWtFj7Q==\\\\n-----END CERTIFICATE REQUEST-----\\\"}\",\"sig\":\"DBdYVzoMyTFay1SdvJu6Ao9qgLDr5-67kaDQnIPKf_v7Gvt6SOlkgeyGEH--k_2VJ_B7WU_KnxKsvsNn3mJIBg\"}",
+      "expect": {
+        "issuer": "accept"
+      }
+    },
+    {
+      "name": "pass",
+      "why": "a new pass",
+      "path": "/v1/pass",
+      "inputs": {
+        "issuerHost": "issuer.pipe.test",
+        "issuerNow": 1795694400000,
+        "pub": "0uS5LEZFzRawrSw8MLr0ukNm3bwQUFTrtNmCzkiCBZM",
+        "signingKey": "pc"
+      },
+      "payload": "{\"op\":\"pass\",\"pcid\":\"cbshac2co4hwpf3mrypd\",\"ts\":1795694400000,\"nonce\":\"9E2y6ATVXsCTaD4XKeE4BA\",\"client\":\"claude-hub/0.3.0\"}",
+      "payloadSha256Hex": "39c9fa27c7772b25621c647c17da0657710e884a31eba4ef377485a13d3b8398",
+      "signedText": "hubissuer-v1\nissuer.pipe.test\n39c9fa27c7772b25621c647c17da0657710e884a31eba4ef377485a13d3b8398",
+      "signedTextSha256Hex": "a67616769ddfed4ea5586e5611cc9a8f72be7075489b558702939fc8376f38f9",
+      "sig": "LRSvuC2iWTAzm5DSyNB8JDAIOuVwZ_sY1iQjegUMPuaZyAKzojH3WyYG-hvuOzb5sSQGyP_ITxt2Ll3G-MP0DA",
+      "body": "{\"pub\":\"0uS5LEZFzRawrSw8MLr0ukNm3bwQUFTrtNmCzkiCBZM\",\"payload\":\"{\\\"op\\\":\\\"pass\\\",\\\"pcid\\\":\\\"cbshac2co4hwpf3mrypd\\\",\\\"ts\\\":1795694400000,\\\"nonce\\\":\\\"9E2y6ATVXsCTaD4XKeE4BA\\\",\\\"client\\\":\\\"claude-hub/0.3.0\\\"}\",\"sig\":\"LRSvuC2iWTAzm5DSyNB8JDAIOuVwZ_sY1iQjegUMPuaZyAKzojH3WyYG-hvuOzb5sSQGyP_ITxt2Ll3G-MP0DA\"}",
+      "expect": {
+        "issuer": "accept"
+      }
+    },
+    {
+      "name": "forget",
+      "why": "forget this PC",
+      "path": "/v1/forget",
+      "inputs": {
+        "issuerHost": "issuer.pipe.test",
+        "issuerNow": 1795694400000,
+        "pub": "0uS5LEZFzRawrSw8MLr0ukNm3bwQUFTrtNmCzkiCBZM",
+        "signingKey": "pc"
+      },
+      "payload": "{\"op\":\"forget\",\"pcid\":\"cbshac2co4hwpf3mrypd\",\"ts\":1795694400000,\"nonce\":\"Ubo7aVGTj6qgFc8EPg-zbA\",\"client\":\"claude-hub/0.3.0\"}",
+      "payloadSha256Hex": "1d969d28fa8ce9bea1364e5c7ed508e9eb1e6453f6d2d1e07041ad9e51d02698",
+      "signedText": "hubissuer-v1\nissuer.pipe.test\n1d969d28fa8ce9bea1364e5c7ed508e9eb1e6453f6d2d1e07041ad9e51d02698",
+      "signedTextSha256Hex": "76b9395bfacef6a61304d197e4e2efcd3db6e7833609cf6b5b4451e25bc668f9",
+      "sig": "Q6GX49J90kyvfQVXHln1hat6eBn2p1L4TyEjZswio98fNoVfX5knX20uCHNOC1gDd85k7xp5myE3_pg48g4DAg",
+      "body": "{\"pub\":\"0uS5LEZFzRawrSw8MLr0ukNm3bwQUFTrtNmCzkiCBZM\",\"payload\":\"{\\\"op\\\":\\\"forget\\\",\\\"pcid\\\":\\\"cbshac2co4hwpf3mrypd\\\",\\\"ts\\\":1795694400000,\\\"nonce\\\":\\\"Ubo7aVGTj6qgFc8EPg-zbA\\\",\\\"client\\\":\\\"claude-hub/0.3.0\\\"}\",\"sig\":\"Q6GX49J90kyvfQVXHln1hat6eBn2p1L4TyEjZswio98fNoVfX5knX20uCHNOC1gDd85k7xp5myE3_pg48g4DAg\"}",
+      "expect": {
+        "issuer": "accept"
+      }
+    },
+    {
+      "name": "pass-wrong-sig",
+      "why": "the pass request signed over the right text by a key that is not the PC's; pub and pcid stay the PC's (check 4)",
+      "path": "/v1/pass",
+      "inputs": {
+        "issuerHost": "issuer.pipe.test",
+        "issuerNow": 1795694400000,
+        "pub": "0uS5LEZFzRawrSw8MLr0ukNm3bwQUFTrtNmCzkiCBZM",
+        "signingKey": "stranger"
+      },
+      "payload": "{\"op\":\"pass\",\"pcid\":\"cbshac2co4hwpf3mrypd\",\"ts\":1795694400000,\"nonce\":\"9E2y6ATVXsCTaD4XKeE4BA\",\"client\":\"claude-hub/0.3.0\"}",
+      "payloadSha256Hex": "39c9fa27c7772b25621c647c17da0657710e884a31eba4ef377485a13d3b8398",
+      "signedText": "hubissuer-v1\nissuer.pipe.test\n39c9fa27c7772b25621c647c17da0657710e884a31eba4ef377485a13d3b8398",
+      "signedTextSha256Hex": "a67616769ddfed4ea5586e5611cc9a8f72be7075489b558702939fc8376f38f9",
+      "sig": "TT-mRcrOvvFnbUrD75KTzjp_73VpFoTAQyrRBtkrpaJXvASJ5sjy8nyVEoJcsEbU969kLQ5n4mhcjiiAB02HCg",
+      "body": "{\"pub\":\"0uS5LEZFzRawrSw8MLr0ukNm3bwQUFTrtNmCzkiCBZM\",\"payload\":\"{\\\"op\\\":\\\"pass\\\",\\\"pcid\\\":\\\"cbshac2co4hwpf3mrypd\\\",\\\"ts\\\":1795694400000,\\\"nonce\\\":\\\"9E2y6ATVXsCTaD4XKeE4BA\\\",\\\"client\\\":\\\"claude-hub/0.3.0\\\"}\",\"sig\":\"TT-mRcrOvvFnbUrD75KTzjp_73VpFoTAQyrRBtkrpaJXvASJ5sjy8nyVEoJcsEbU969kLQ5n4mhcjiiAB02HCg\"}",
+      "expect": {
+        "issuer": "bad-proof"
+      }
+    }
+  ],
+  "passes": [
+    {
+      "name": "pass-good",
+      "why": "the pass the issuer hands this PC, shown in a hello of this PC",
+      "inputs": {
+        "madeAt": 1795694400000,
+        "relayDomain": "pipe.test",
+        "relayNow": 1795698000000,
+        "issuerPassKeys": [
+          "Osybe1NfqBNES_hTIS4EdTzAgCUK2rAn9GUVrfQoxZs"
+        ],
+        "signingKey": "passKey"
+      },
+      "passJson": "{\"v\":1,\"domain\":\"pipe.test\",\"pcid\":\"cbshac2co4hwpf3mrypd\",\"pub\":\"0uS5LEZFzRawrSw8MLr0ukNm3bwQUFTrtNmCzkiCBZM\",\"exp\":1796299200000}",
+      "pass": "eyJ2IjoxLCJkb21haW4iOiJwaXBlLnRlc3QiLCJwY2lkIjoiY2JzaGFjMmNvNGh3cGYzbXJ5cGQiLCJwdWIiOiIwdVM1TEVaRnpSYXdyU3c4TUxyMHVrTm0zYndRVUZUcnRObUN6a2lDQlpNIiwiZXhwIjoxNzk2Mjk5MjAwMDAwfQ",
+      "signedText": "hubpipe-pass-v1\neyJ2IjoxLCJkb21haW4iOiJwaXBlLnRlc3QiLCJwY2lkIjoiY2JzaGFjMmNvNGh3cGYzbXJ5cGQiLCJwdWIiOiIwdVM1TEVaRnpSYXdyU3c4TUxyMHVrTm0zYndRVUZUcnRObUN6a2lDQlpNIiwiZXhwIjoxNzk2Mjk5MjAwMDAwfQ",
+      "signedTextSha256Hex": "63ecc97d4d556bc9128849e5ed1030f98cb2f73479b3715a072126b6a8bf791a",
+      "passSig": "RmrUJcP3NT4-h3V9U_f1AQqb30b20gpBrmTpiUsh8Kk4aUN9e6gkb3ZgUiJhmT3tcvhqf1fcTswQ_-7jVbbmCQ",
+      "passExp": 1796299200000,
+      "hello": {
+        "v": 1,
+        "pcid": "cbshac2co4hwpf3mrypd",
+        "pub": "0uS5LEZFzRawrSw8MLr0ukNm3bwQUFTrtNmCzkiCBZM"
+      },
+      "expect": {
+        "relay": "accept"
+      }
+    },
+    {
+      "name": "pass-wrong-key",
+      "why": "the same pass signed by a key not in issuerPassKeys",
+      "inputs": {
+        "madeAt": 1795694400000,
+        "relayDomain": "pipe.test",
+        "relayNow": 1795698000000,
+        "issuerPassKeys": [
+          "Osybe1NfqBNES_hTIS4EdTzAgCUK2rAn9GUVrfQoxZs"
+        ],
+        "signingKey": "stranger"
+      },
+      "passJson": "{\"v\":1,\"domain\":\"pipe.test\",\"pcid\":\"cbshac2co4hwpf3mrypd\",\"pub\":\"0uS5LEZFzRawrSw8MLr0ukNm3bwQUFTrtNmCzkiCBZM\",\"exp\":1796299200000}",
+      "pass": "eyJ2IjoxLCJkb21haW4iOiJwaXBlLnRlc3QiLCJwY2lkIjoiY2JzaGFjMmNvNGh3cGYzbXJ5cGQiLCJwdWIiOiIwdVM1TEVaRnpSYXdyU3c4TUxyMHVrTm0zYndRVUZUcnRObUN6a2lDQlpNIiwiZXhwIjoxNzk2Mjk5MjAwMDAwfQ",
+      "signedText": "hubpipe-pass-v1\neyJ2IjoxLCJkb21haW4iOiJwaXBlLnRlc3QiLCJwY2lkIjoiY2JzaGFjMmNvNGh3cGYzbXJ5cGQiLCJwdWIiOiIwdVM1TEVaRnpSYXdyU3c4TUxyMHVrTm0zYndRVUZUcnRObUN6a2lDQlpNIiwiZXhwIjoxNzk2Mjk5MjAwMDAwfQ",
+      "signedTextSha256Hex": "63ecc97d4d556bc9128849e5ed1030f98cb2f73479b3715a072126b6a8bf791a",
+      "passSig": "BDlA7lrTS3P4LLhph0ZzF-zNyWX_M_85ylmN-MVelcxTHGuWn35LpcuQ-mchLMJpdIuP-msYh083VRsCDYrnBg",
+      "passExp": 1796299200000,
+      "hello": {
+        "v": 1,
+        "pcid": "cbshac2co4hwpf3mrypd",
+        "pub": "0uS5LEZFzRawrSw8MLr0ukNm3bwQUFTrtNmCzkiCBZM"
+      },
+      "expect": {
+        "relay": "pass"
+      }
+    },
+    {
+      "name": "pass-other-pcid",
+      "why": "a good pass for another pcid, shown in a hello of this PC",
+      "inputs": {
+        "madeAt": 1795694400000,
+        "relayDomain": "pipe.test",
+        "relayNow": 1795698000000,
+        "issuerPassKeys": [
+          "Osybe1NfqBNES_hTIS4EdTzAgCUK2rAn9GUVrfQoxZs"
+        ],
+        "signingKey": "passKey"
+      },
+      "passJson": "{\"v\":1,\"domain\":\"pipe.test\",\"pcid\":\"2ocpcili6sxx66qasdxa\",\"pub\":\"l2ijQBSQlkoFt1P32Rxbh0_ziQt0qa-Xpv6mexPjtKE\",\"exp\":1796299200000}",
+      "pass": "eyJ2IjoxLCJkb21haW4iOiJwaXBlLnRlc3QiLCJwY2lkIjoiMm9jcGNpbGk2c3h4NjZxYXNkeGEiLCJwdWIiOiJsMmlqUUJTUWxrb0Z0MVAzMlJ4YmgwX3ppUXQwcWEtWHB2Nm1leFBqdEtFIiwiZXhwIjoxNzk2Mjk5MjAwMDAwfQ",
+      "signedText": "hubpipe-pass-v1\neyJ2IjoxLCJkb21haW4iOiJwaXBlLnRlc3QiLCJwY2lkIjoiMm9jcGNpbGk2c3h4NjZxYXNkeGEiLCJwdWIiOiJsMmlqUUJTUWxrb0Z0MVAzMlJ4YmgwX3ppUXQwcWEtWHB2Nm1leFBqdEtFIiwiZXhwIjoxNzk2Mjk5MjAwMDAwfQ",
+      "signedTextSha256Hex": "8906732f7e80ab57846ff38f207f3a58be89ca1fe89fb39d62771a0deb938dee",
+      "passSig": "12uF8QoXp0bG9A4KeyfkCoCS5VlpsF1vAAx4G0a8frjDAd-BnnccumIZpwZoRKTo2ni5YsJYzCsGCVXqknepBg",
+      "passExp": 1796299200000,
+      "hello": {
+        "v": 1,
+        "pcid": "cbshac2co4hwpf3mrypd",
+        "pub": "0uS5LEZFzRawrSw8MLr0ukNm3bwQUFTrtNmCzkiCBZM"
+      },
+      "expect": {
+        "relay": "pass"
+      }
+    }
+  ],
+  "pubForms": [
+    {
+      "name": "pub-padded",
+      "why": "the PC's pub with \"=\" padding",
+      "canonicalPub": "0uS5LEZFzRawrSw8MLr0ukNm3bwQUFTrtNmCzkiCBZM",
+      "pub": "0uS5LEZFzRawrSw8MLr0ukNm3bwQUFTrtNmCzkiCBZM=",
+      "decodedHex": "d2e4b92c4645cd16b0ad2c3c30baf4ba4366ddbc105054ebb4d982ce48820593",
+      "request": {
+        "body": "{\"pub\":\"0uS5LEZFzRawrSw8MLr0ukNm3bwQUFTrtNmCzkiCBZM=\",\"payload\":\"{\\\"op\\\":\\\"pass\\\",\\\"pcid\\\":\\\"cbshac2co4hwpf3mrypd\\\",\\\"ts\\\":1795694400000,\\\"nonce\\\":\\\"9E2y6ATVXsCTaD4XKeE4BA\\\",\\\"client\\\":\\\"claude-hub/0.3.0\\\"}\",\"sig\":\"LRSvuC2iWTAzm5DSyNB8JDAIOuVwZ_sY1iQjegUMPuaZyAKzojH3WyYG-hvuOzb5sSQGyP_ITxt2Ll3G-MP0DA\"}",
+        "payload": "{\"op\":\"pass\",\"pcid\":\"cbshac2co4hwpf3mrypd\",\"ts\":1795694400000,\"nonce\":\"9E2y6ATVXsCTaD4XKeE4BA\",\"client\":\"claude-hub/0.3.0\"}",
+        "sig": "LRSvuC2iWTAzm5DSyNB8JDAIOuVwZ_sY1iQjegUMPuaZyAKzojH3WyYG-hvuOzb5sSQGyP_ITxt2Ll3G-MP0DA",
+        "signedText": "hubissuer-v1\nissuer.pipe.test\n39c9fa27c7772b25621c647c17da0657710e884a31eba4ef377485a13d3b8398",
+        "signedTextSha256Hex": "a67616769ddfed4ea5586e5611cc9a8f72be7075489b558702939fc8376f38f9"
+      },
+      "hello": {
+        "v": 1,
+        "pcid": "cbshac2co4hwpf3mrypd",
+        "pub": "0uS5LEZFzRawrSw8MLr0ukNm3bwQUFTrtNmCzkiCBZM="
+      },
+      "pass": "eyJ2IjoxLCJkb21haW4iOiJwaXBlLnRlc3QiLCJwY2lkIjoiY2JzaGFjMmNvNGh3cGYzbXJ5cGQiLCJwdWIiOiIwdVM1TEVaRnpSYXdyU3c4TUxyMHVrTm0zYndRVUZUcnRObUN6a2lDQlpNIiwiZXhwIjoxNzk2Mjk5MjAwMDAwfQ",
+      "passSig": "RmrUJcP3NT4-h3V9U_f1AQqb30b20gpBrmTpiUsh8Kk4aUN9e6gkb3ZgUiJhmT3tcvhqf1fcTswQ_-7jVbbmCQ",
+      "expect": {
+        "issuer": "bad-proof",
+        "relay": "bad-proof"
+      }
+    },
+    {
+      "name": "pub-noncanonical-last",
+      "why": "the PC's pub with its last character changed in the two unused low bits only",
+      "canonicalPub": "0uS5LEZFzRawrSw8MLr0ukNm3bwQUFTrtNmCzkiCBZM",
+      "pub": "0uS5LEZFzRawrSw8MLr0ukNm3bwQUFTrtNmCzkiCBZN",
+      "decodedHex": "d2e4b92c4645cd16b0ad2c3c30baf4ba4366ddbc105054ebb4d982ce48820593",
+      "request": {
+        "body": "{\"pub\":\"0uS5LEZFzRawrSw8MLr0ukNm3bwQUFTrtNmCzkiCBZN\",\"payload\":\"{\\\"op\\\":\\\"pass\\\",\\\"pcid\\\":\\\"cbshac2co4hwpf3mrypd\\\",\\\"ts\\\":1795694400000,\\\"nonce\\\":\\\"9E2y6ATVXsCTaD4XKeE4BA\\\",\\\"client\\\":\\\"claude-hub/0.3.0\\\"}\",\"sig\":\"LRSvuC2iWTAzm5DSyNB8JDAIOuVwZ_sY1iQjegUMPuaZyAKzojH3WyYG-hvuOzb5sSQGyP_ITxt2Ll3G-MP0DA\"}",
+        "payload": "{\"op\":\"pass\",\"pcid\":\"cbshac2co4hwpf3mrypd\",\"ts\":1795694400000,\"nonce\":\"9E2y6ATVXsCTaD4XKeE4BA\",\"client\":\"claude-hub/0.3.0\"}",
+        "sig": "LRSvuC2iWTAzm5DSyNB8JDAIOuVwZ_sY1iQjegUMPuaZyAKzojH3WyYG-hvuOzb5sSQGyP_ITxt2Ll3G-MP0DA",
+        "signedText": "hubissuer-v1\nissuer.pipe.test\n39c9fa27c7772b25621c647c17da0657710e884a31eba4ef377485a13d3b8398",
+        "signedTextSha256Hex": "a67616769ddfed4ea5586e5611cc9a8f72be7075489b558702939fc8376f38f9"
+      },
+      "hello": {
+        "v": 1,
+        "pcid": "cbshac2co4hwpf3mrypd",
+        "pub": "0uS5LEZFzRawrSw8MLr0ukNm3bwQUFTrtNmCzkiCBZN"
+      },
+      "pass": "eyJ2IjoxLCJkb21haW4iOiJwaXBlLnRlc3QiLCJwY2lkIjoiY2JzaGFjMmNvNGh3cGYzbXJ5cGQiLCJwdWIiOiIwdVM1TEVaRnpSYXdyU3c4TUxyMHVrTm0zYndRVUZUcnRObUN6a2lDQlpNIiwiZXhwIjoxNzk2Mjk5MjAwMDAwfQ",
+      "passSig": "RmrUJcP3NT4-h3V9U_f1AQqb30b20gpBrmTpiUsh8Kk4aUN9e6gkb3ZgUiJhmT3tcvhqf1fcTswQ_-7jVbbmCQ",
+      "expect": {
+        "issuer": "bad-proof",
+        "relay": "bad-proof"
+      }
+    }
+  ],
+  "info": {
+    "name": "info",
+    "why": "GET /v1/info in invite mode, one pass key, the four CAA records of section 3",
+    "inputs": {
+      "accountUrl": "https://acme-v02.api.letsencrypt.org/acme/acct/123456789"
+    },
+    "text": "{\"v\":1,\"domain\":\"pipe.test\",\"relay\":\"wss://relay.pipe.test\",\"registration\":\"invite\",\"caa\":{\"@\":[\"0 issue \\\"letsencrypt.org; validationmethods=dns-01; accounturi=https://acme-v02.api.letsencrypt.org/acme/acct/123456789\\\"\",\"0 issuewild \\\"letsencrypt.org; validationmethods=dns-01; accounturi=https://acme-v02.api.letsencrypt.org/acme/acct/123456789\\\"\"],\"relay\":[\"0 issue \\\"letsencrypt.org; validationmethods=http-01\\\"\",\"0 issuewild \\\";\\\"\"]},\"passKeys\":[\"Osybe1NfqBNES_hTIS4EdTzAgCUK2rAn9GUVrfQoxZs\"]}",
+    "sha256Hex": "155140e1561b96b384006e3563b4ce03e88cb9aa21a65c6cf726624e52ac9ac2",
+    "expect": {
+      "pc": "accept"
+    }
+  }
+}

@@ -1,0 +1,51 @@
+# hub-pipe relay with Docker Compose. Copy next to a config.json, adjust, then:
+#   docker compose up -d --build
+#   docker compose exec hubpipe node src/cli.js enrol      (also: list, status, block <pcid>, ...)
+#
+# config.json for this file (file mode, certificate shared by another program):
+#   { "domain": "example.org",
+#     "stateDir": "/var/lib/hubpipe", "adminSocket": "/run/hubpipe/admin.sock",
+#     "listen": { "host": "::", "port": 8443, "httpPort": 0 },
+#     "publicPort": 8443,
+#     "tls": { "certFile": "/certs/relay.crt", "keyFile": "/certs/relay.key" } }
+# For ACME HTTP-01 instead: drop "tls", set "acmeDirectory", "contactEmail" and
+# "httpPort": 8080, and publish a port 80 that reaches it.
+services:
+  hubpipe:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: hubpipe:local
+    restart: unless-stopped
+    ports:
+      # phones and PCs. Later, port 443 on a second IP address: "203.0.113.20:443:8443"
+      - "8443:8443"
+      # only for ACME HTTP-01 mode:
+      # - "80:8080"
+    volumes:
+      - ./config.json:/etc/hubpipe/config.json:ro
+      - hubpipe-state:/var/lib/hubpipe
+      # file mode: a folder holding relay.crt and relay.key, readable by uid 1000
+      - ./certs:/certs:ro
+    tmpfs:
+      - /run/hubpipe:uid=1000,gid=1000,mode=0700
+      - /tmp:mode=1777
+    user: "1000:1000"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    ulimits:
+      nofile: 65536
+    # Ceilings as in hubpipe.service, so an attack on the relay cannot starve
+    # the rest of the server (about 40 KB per held connection: 6,000 fit).
+    mem_limit: 1g
+    memswap_limit: 1g
+    cpus: "1.5"
+    pids_limit: 64
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+volumes:
+  hubpipe-state:

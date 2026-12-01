@@ -1,0 +1,139 @@
+#print-root {
+  display: none;
+}
+
+@media print {
+  html,
+  body {
+    background: #fff !important;
+    color: #000 !important;
+    height: auto !important;
+    overflow: visible !important;
+  }
+  body > *:not(#print-root) {
+    display: none !important;
+  }
+  #print-root {
+    display: block;
+    font-family: Georgia, "Times New Roman", serif;
+    font-size: 11pt;
+    line-height: 1.45;
+    color: #000;
+  }
+  .print-chat h1 {
+    font-size: 17pt;
+    margin: 0 0 2pt;
+  }
+  .print-sub {
+    margin: 0 0 14pt;
+    color: #555;
+    font-size: 9.5pt;
+    font-family: Arial, Helvetica, sans-serif;
+  }
+  .print-chat section {
+    margin: 0 0 11pt;
+    break-inside: auto;
+  }
+  .print-chat h2 {
+    margin: 0 0 2pt;
+    font-family: Arial, Helvetica, sans-serif;
+    font-size: 8.5pt;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: #555;
+    break-after: avoid;
+  }
+  .print-chat .print-assistant {
+    margin-top: 8pt;
+  }
+  .print-user {
+    padding-left: 8pt;
+    border-left: 2.5pt solid #bbb;
+  }
+  .print-text {
+    margin: 0;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .print-step {
+    margin: 0 0 4pt;
+    color: #555;
+    font-family: Consolas, "Courier New", monospace;
+    font-size: 9pt;
+    overflow-wrap: anywhere;
+  }
+  .print-md h3 {
+    font-size: 17pt;
+    margin: 0 0 4pt;
+  }
+  .print-md h4 {
+    margin: 14pt 0 3pt;
+    padding-bottom: 1.5pt;
+    border-bottom: 0.5pt solid #bbb;
+    font-family: Arial, Helvetica, sans-serif;
+    font-size: 9pt;
+    color: #444;
+    break-after: avoid;
+  }
+  .print-md h5 {
+    font-size: 11pt;
+    margin: 8pt 0 2pt;
+  }
+  .print-md p {
+    margin: 0 0 6pt;
+    overflow-wrap: anywhere;
+  }
+  .print-md ul,
+  .print-md ol {
+    margin: 0 0 6pt;
+    padding-left: 16pt;
+  }
+  .print-md ul {
+    list-style: disc;
+  }
+  .print-md ol {
+    list-style: decimal;
+  }
+  .print-md li {
+    overflow-wrap: anywhere;
+  }
+  .print-md hr {
+    border: 0;
+    border-top: 0.5pt solid #999;
+    margin: 8pt 0;
+  }
+  .print-md pre {
+    margin: 0 0 6pt;
+    padding: 4pt 6pt;
+    border: 0.5pt solid #ccc;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font-family: Consolas, "Courier New", monospace;
+    font-size: 9pt;
+  }
+  .print-md code {
+    font-family: Consolas, "Courier New", monospace;
+    font-size: 9.5pt;
+  }
+  .print-md blockquote {
+    margin: 0 0 6pt;
+    padding-left: 8pt;
+    border-left: 2.5pt solid #bbb;
+  }
+  .print-md table {
+    border-collapse: collapse;
+    margin: 0 0 6pt;
+  }
+  .print-md th,
+  .print-md td {
+    border: 0.5pt solid #999;
+    padding: 2pt 4pt;
+  }
+  .print-md a {
+    color: #000;
+    text-decoration: underline;
+  }
+  @page {
+    margin: 16mm;
+  }
+}

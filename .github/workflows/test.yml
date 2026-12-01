@@ -1,0 +1,36 @@
+# Runs the Hub's, the extension's and the relay's tests on every push and pull request.
+# Windows only: the Hub and the extension are built for Windows. Runs only in the public repository.
+name: Tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    if: github.repository == 'clumsyboss/awaydesk'
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install the Hub and build the web app
+        run: npm ci
+      - name: Hub tests
+        run: npm test
+      - name: Extension tests
+        working-directory: extension
+        run: |
+          npm ci
+          npm test
+      - name: Relay tests
+        working-directory: relay
+        run: |
+          npm ci
+          npm test

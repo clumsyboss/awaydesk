@@ -1,0 +1,190 @@
+{
+  "about": [
+    "Remote access: examples both extensions must pass, so the Switcher and Awaydesk cannot drift apart.",
+    "The same file is in both repositories; each suite checks its hash.",
+    "states: one example state of Awaydesk for each stage and each problem, as Awaydesk answers { op: 'state' } with { v, state }.",
+    "awaydesk: requests the Switcher sends to awaydesk.remoteAccess. Set Awaydesk to the state named in 'before', send 'request', compare the answer.",
+    "switcher: requests Awaydesk sends to claudeswitcher.remoteAccess, with the answers the Switcher gives.",
+    "Answers: compare every field exactly, except the fields listed in 'free' (any string) and an error's text (any string; only error.code counts).",
+    "A field { \"$state\": name } stands for the state of that name. A field { \"$firstTime\": true } stands for the object 'firstTime' at the top of this file.",
+    "switcher examples do not depend on their order: each starts in a fresh window (no pop-up open, no open asked for or granted in the last minutes) with the PC's memory of an open for 'installed' as 'given.openedOnInstall' says (false when there is no 'given').",
+    "start: when the PC is new, or disabled with its record deleted, the request carries args { agreed: <version> }, the version of the first-time text the person agreed to. Awaydesk records it as seen only when it equals the version of its own text now, and answers bad-request when agreed is missing or any other string. Turn on (disabled with the record kept) carries no agreed; in any other stage agreed is not read.",
+    "The error code 'busy' means another operation is running, here or in another window; the action was not started.",
+    "expect: what must hold of Awaydesk's state right after the answer, by dotted path ('devices.length'); \"$null\" and \"$notNull\" match any null or non-null value.",
+    "words: the Switcher's 'Connected ...' words for each device of the state named, at the time 'now'."
+  ],
+  "contract": 1,
+  "now": 1764500000000,
+  "firstTime": {
+    "version": "1",
+    "title": "What Remote access is",
+    "lead": "It connects your phone, tablet or laptop to your own PC. Nothing else.",
+    "points": [
+      { "bold": "Only your own devices get in.", "text": "A device gets in only with a code shown on this PC." },
+      { "bold": "End-to-end encryption.", "text": "All the way from your device to this PC." }
+    ],
+    "notAnthropic": { "bold": "Not made by Anthropic.", "text": "A community project." },
+    "more": "Read the full details",
+    "tick": "I understand and would like to connect a device",
+    "button": "Continue"
+  },
+  "states": {
+    "new": {
+      "platform": "windows", "stage": "new", "seen": null, "firstTime": { "$firstTime": true },
+      "setup": null, "disable": null, "disabled": null, "problem": null, "access": false, "devices": [], "pairing": null, "notice": null
+    },
+    "new-older-text-seen": {
+      "platform": "windows", "stage": "new", "seen": "0", "firstTime": { "$firstTime": true },
+      "setup": null, "disable": null, "disabled": null, "problem": null, "access": false, "devices": [], "pairing": null, "notice": null
+    },
+    "new-text-seen": {
+      "platform": "windows", "stage": "new", "seen": "1", "firstTime": { "$firstTime": true },
+      "setup": null, "disable": null, "disabled": null, "problem": null, "access": false, "devices": [], "pairing": null, "notice": null
+    },
+    "setup": {
+      "platform": "windows", "stage": "setup", "seen": "1", "firstTime": { "$firstTime": true },
+      "setup": { "steps": ["install", "pc", "certificate"], "step": 1, "slow": false },
+      "disable": null, "disabled": null, "problem": null, "access": false, "devices": [], "pairing": null, "notice": null
+    },
+    "setup-slow": {
+      "platform": "windows", "stage": "setup", "seen": "1", "firstTime": { "$firstTime": true },
+      "setup": { "steps": ["install", "pc", "certificate"], "step": 2, "slow": true },
+      "disable": null, "disabled": null, "problem": null, "access": false, "devices": [], "pairing": null, "notice": null
+    },
+    "setup-quick": {
+      "platform": "windows", "stage": "setup", "seen": "1", "firstTime": { "$firstTime": true },
+      "setup": { "steps": ["start"], "step": 0, "slow": false },
+      "disable": null, "disabled": null, "problem": null, "access": false, "devices": [], "pairing": null, "notice": null
+    },
+    "ready-empty": {
+      "platform": "windows", "stage": "ready", "seen": "1", "firstTime": { "$firstTime": true },
+      "setup": null, "disable": null, "disabled": null, "problem": null, "access": true, "devices": [], "pairing": null, "notice": null
+    },
+    "pairing": {
+      "platform": "windows", "stage": "ready", "seen": "1", "firstTime": { "$firstTime": true },
+      "setup": null, "disable": null, "disabled": null, "problem": null, "access": true, "devices": [],
+      "pairing": { "url": "https://example.invalid/pair#k1", "qr": ["1110111", "1010101", "1110111", "0000000", "1011101", "0101010", "1110111"], "expiresAt": 1764500300000 },
+      "notice": null
+    },
+    "ready-devices": {
+      "platform": "windows", "stage": "ready", "seen": "1", "firstTime": { "$firstTime": true },
+      "setup": null, "disable": null, "disabled": null, "problem": null, "access": true,
+      "devices": [
+        { "id": "dev-1", "name": "iPhone", "connectedAt": 1764240800000, "kind": "phone" },
+        { "id": "dev-2", "name": "Windows laptop", "connectedAt": 1764492800000, "kind": "computer" }
+      ],
+      "pairing": null, "notice": null
+    },
+    "notice": {
+      "platform": "windows", "stage": "ready", "seen": "1", "firstTime": { "$firstTime": true },
+      "setup": null, "disable": null, "disabled": null, "problem": null, "access": true,
+      "devices": [
+        { "id": "dev-1", "name": "iPhone", "connectedAt": 1764240800000, "kind": "phone" },
+        { "id": "dev-3", "name": "iPad", "connectedAt": 1764499970000, "kind": "tablet" }
+      ],
+      "pairing": null, "notice": { "name": "iPad" }
+    },
+    "access-off": {
+      "platform": "windows", "stage": "ready", "seen": "1", "firstTime": { "$firstTime": true },
+      "setup": null, "disable": null, "disabled": null, "problem": null, "access": false,
+      "devices": [{ "id": "dev-1", "name": "iPhone", "connectedAt": 1764240800000, "kind": "phone" }],
+      "pairing": null, "notice": null
+    },
+    "disabling": {
+      "platform": "windows", "stage": "disabling", "seen": "1", "firstTime": { "$firstTime": true },
+      "setup": null, "disable": { "steps": ["devices", "access", "record", "stop"], "step": 1 },
+      "disabled": null, "problem": null, "access": false, "devices": [], "pairing": null, "notice": null
+    },
+    "disabled-kept": {
+      "platform": "windows", "stage": "disabled", "seen": "1", "firstTime": { "$firstTime": true },
+      "setup": null, "disable": null, "disabled": { "kept": true }, "problem": null, "access": false, "devices": [], "pairing": null, "notice": null
+    },
+    "disabled-deleted": {
+      "platform": "windows", "stage": "disabled", "seen": "1", "firstTime": { "$firstTime": true },
+      "setup": null, "disable": null, "disabled": { "kept": false }, "problem": null, "access": false, "devices": [], "pairing": null, "notice": null
+    },
+    "problem-unreachable": {
+      "platform": "windows", "stage": "ready", "seen": "1", "firstTime": { "$firstTime": true },
+      "setup": null, "disable": null, "disabled": null, "problem": { "kind": "unreachable" }, "access": true,
+      "devices": [{ "id": "dev-1", "name": "iPhone", "connectedAt": 1764240800000, "kind": "phone" }], "pairing": null, "notice": null
+    },
+    "problem-refused": {
+      "platform": "windows", "stage": "setup", "seen": "1", "firstTime": { "$firstTime": true },
+      "setup": { "steps": ["install", "pc", "certificate"], "step": 2, "slow": false },
+      "disable": null, "disabled": null, "problem": { "kind": "refused", "retryAt": 1764586400000 }, "access": false, "devices": [], "pairing": null, "notice": null
+    },
+    "problem-notRunning": {
+      "platform": "windows", "stage": "ready", "seen": "1", "firstTime": { "$firstTime": true },
+      "setup": null, "disable": null, "disabled": null, "problem": { "kind": "notRunning" }, "access": true,
+      "devices": [{ "id": "dev-1", "name": "iPhone", "connectedAt": 1764240800000, "kind": "phone" }], "pairing": null, "notice": null
+    },
+    "problem-starting": {
+      "platform": "windows", "stage": "ready", "seen": "1", "firstTime": { "$firstTime": true },
+      "setup": null, "disable": null, "disabled": null, "problem": { "kind": "notRunning", "starting": true }, "access": true,
+      "devices": [{ "id": "dev-1", "name": "iPhone", "connectedAt": 1764240800000, "kind": "phone" }], "pairing": null, "notice": null
+    },
+    "problem-service": {
+      "platform": "windows", "stage": "ready", "seen": "1", "firstTime": { "$firstTime": true },
+      "setup": null, "disable": null, "disabled": null, "problem": { "kind": "service", "text": "This PC's clock is off by more than five minutes. Set the time and try again." }, "access": true,
+      "devices": [], "pairing": null, "notice": null
+    },
+    "problem-elsewhere": {
+      "platform": "windows", "stage": "new", "seen": "1", "firstTime": { "$firstTime": true },
+      "setup": null, "disable": null, "disabled": null, "problem": { "kind": "elsewhere" }, "access": false, "devices": [], "pairing": null, "notice": null
+    }
+  },
+  "awaydesk": [
+    { "name": "hello", "before": "new", "request": { "v": 1, "op": "hello" }, "answer": { "v": 1, "min": 1, "version": "", "platform": "windows" }, "free": ["version"] },
+    { "name": "hello without v is still answered", "before": "new", "request": { "op": "hello" }, "answer": { "v": 1, "min": 1, "version": "", "platform": "windows" }, "free": ["version"] },
+    { "name": "state", "before": "ready-devices", "request": { "v": 1, "op": "state" }, "answer": { "v": 1, "state": { "$state": "ready-devices" } } },
+    { "name": "state while disabled", "before": "disabled-kept", "request": { "v": 1, "op": "state" }, "answer": { "v": 1, "state": { "$state": "disabled-kept" } } },
+    { "name": "watch on", "before": "ready-devices", "request": { "v": 1, "op": "watch", "on": true }, "answer": { "v": 1, "ok": true } },
+    { "name": "watch off", "before": "ready-devices", "request": { "v": 1, "op": "watch", "on": false }, "answer": { "v": 1, "ok": true } },
+    { "name": "watch with a string", "before": "ready-devices", "request": { "v": 1, "op": "watch", "on": "yes" }, "answer": { "v": 1, "error": { "code": "bad-request", "text": "" } } },
+    { "name": "start a new PC", "before": "new", "request": { "v": 1, "op": "act", "action": "start", "args": { "agreed": "1" } }, "answer": { "v": 1, "accepted": true }, "expect": { "stage": "setup", "seen": "1", "setup.steps": ["install", "pc", "certificate"] } },
+    { "name": "start a new PC without saying which text was agreed to", "before": "new", "request": { "v": 1, "op": "act", "action": "start", "args": {} }, "answer": { "v": 1, "error": { "code": "bad-request", "text": "" } }, "expect": { "stage": "new", "seen": "$null" } },
+    { "name": "start a new PC with a version that is not the text's", "before": "new", "request": { "v": 1, "op": "act", "action": "start", "args": { "agreed": "0" } }, "answer": { "v": 1, "error": { "code": "bad-request", "text": "" } }, "expect": { "stage": "new", "seen": "$null" } },
+    { "name": "turn on a disabled PC that kept its record", "before": "disabled-kept", "request": { "v": 1, "op": "act", "action": "start", "args": {} }, "answer": { "v": 1, "accepted": true }, "expect": { "stage": "setup", "setup.steps": ["start"], "disabled": "$null" } },
+    { "name": "start a disabled PC whose record was deleted", "before": "disabled-deleted", "request": { "v": 1, "op": "act", "action": "start", "args": { "agreed": "1" } }, "answer": { "v": 1, "accepted": true }, "expect": { "stage": "setup", "setup.steps": ["install", "pc", "certificate"] } },
+    { "name": "connect a device", "before": "ready-empty", "request": { "v": 1, "op": "act", "action": "connect", "args": {} }, "answer": { "v": 1, "accepted": true }, "expect": { "pairing": "$notNull" } },
+    { "name": "cancel the code", "before": "pairing", "request": { "v": 1, "op": "act", "action": "cancel", "args": {} }, "answer": { "v": 1, "accepted": true }, "expect": { "pairing": "$null" } },
+    { "name": "remove a device", "before": "ready-devices", "request": { "v": 1, "op": "act", "action": "remove", "args": { "id": "dev-1" } }, "answer": { "v": 1, "accepted": true }, "expect": { "devices.length": 1, "devices.0.id": "dev-2" } },
+    { "name": "remove a device that is not there", "before": "ready-devices", "request": { "v": 1, "op": "act", "action": "remove", "args": { "id": "dev-9" } }, "answer": { "v": 1, "error": { "code": "bad-request", "text": "" } }, "expect": { "devices.length": 2 } },
+    { "name": "remove without an id", "before": "ready-devices", "request": { "v": 1, "op": "act", "action": "remove", "args": {} }, "answer": { "v": 1, "error": { "code": "bad-request", "text": "" } } },
+    { "name": "turn access off", "before": "ready-devices", "request": { "v": 1, "op": "act", "action": "access", "args": { "on": false } }, "answer": { "v": 1, "accepted": true }, "expect": { "access": false, "devices.length": 2 } },
+    { "name": "turn access on", "before": "access-off", "request": { "v": 1, "op": "act", "action": "access", "args": { "on": true } }, "answer": { "v": 1, "accepted": true }, "expect": { "access": true } },
+    { "name": "access with a string", "before": "ready-devices", "request": { "v": 1, "op": "act", "action": "access", "args": { "on": "false" } }, "answer": { "v": 1, "error": { "code": "bad-request", "text": "" } }, "expect": { "access": true } },
+    { "name": "reset the address removes every device", "before": "ready-devices", "request": { "v": 1, "op": "act", "action": "reset", "args": {} }, "answer": { "v": 1, "accepted": true }, "expect": { "devices.length": 0 } },
+    { "name": "disable and keep the record", "before": "ready-devices", "request": { "v": 1, "op": "act", "action": "disable", "args": { "deleteRecord": false } }, "answer": { "v": 1, "accepted": true }, "expect": { "stage": "disabling", "disable.steps": ["devices", "access", "stop"] } },
+    { "name": "disable and delete the record", "before": "ready-devices", "request": { "v": 1, "op": "act", "action": "disable", "args": { "deleteRecord": true } }, "answer": { "v": 1, "accepted": true }, "expect": { "stage": "disabling", "disable.steps": ["devices", "access", "record", "stop"] } },
+    { "name": "disable without the choice", "before": "ready-devices", "request": { "v": 1, "op": "act", "action": "disable", "args": {} }, "answer": { "v": 1, "error": { "code": "bad-request", "text": "" } }, "expect": { "stage": "ready" } },
+    { "name": "dismiss the new-device notice", "before": "notice", "request": { "v": 1, "op": "act", "action": "dismiss", "args": {} }, "answer": { "v": 1, "accepted": true }, "expect": { "notice": "$null", "devices.length": 2 } },
+    { "name": "run the stopped background program", "before": "problem-notRunning", "request": { "v": 1, "op": "act", "action": "run", "args": {} }, "answer": { "v": 1, "accepted": true }, "expect": { "problem.kind": "notRunning", "problem.starting": true } },
+    { "name": "start while disabling is running", "before": "disabling", "request": { "v": 1, "op": "act", "action": "start", "args": {} }, "answer": { "v": 1, "error": { "code": "busy", "text": "" } }, "expect": { "stage": "disabling", "disable.step": 1 } },
+    { "name": "disable while setup is running", "before": "setup", "request": { "v": 1, "op": "act", "action": "disable", "args": { "deleteRecord": false } }, "answer": { "v": 1, "error": { "code": "busy", "text": "" } }, "expect": { "stage": "setup", "setup.step": 1 } },
+    { "name": "open the full details", "before": "ready-devices", "request": { "v": 1, "op": "act", "action": "details", "args": {} }, "answer": { "v": 1, "accepted": true } },
+    { "name": "an action that does not exist", "before": "ready-devices", "request": { "v": 1, "op": "act", "action": "format", "args": {} }, "answer": { "v": 1, "error": { "code": "bad-request", "text": "" } } },
+    { "name": "an action with an extra argument", "before": "ready-devices", "request": { "v": 1, "op": "act", "action": "remove", "args": { "id": "dev-1", "all": true } }, "answer": { "v": 1, "error": { "code": "bad-request", "text": "" } }, "expect": { "devices.length": 2 } },
+    { "name": "an action without args", "before": "ready-devices", "request": { "v": 1, "op": "act", "action": "connect" }, "answer": { "v": 1, "error": { "code": "bad-request", "text": "" } } },
+    { "name": "an op that does not exist", "before": "new", "request": { "v": 1, "op": "shutdown" }, "answer": { "v": 1, "error": { "code": "unknown-op", "text": "" } } },
+    { "name": "a request without v", "before": "new", "request": { "op": "state" }, "answer": { "v": 1, "error": { "code": "bad-request", "text": "" } } },
+    { "name": "not an object", "before": "new", "request": "state", "answer": { "v": 1, "error": { "code": "bad-request", "text": "" } } }
+  ],
+  "switcher": [
+    { "name": "hello", "request": { "v": 1, "op": "hello" }, "answer": { "v": 1, "min": 1, "version": "" }, "free": ["version"] },
+    { "name": "changed", "request": { "v": 1, "op": "changed", "state": { "$state": "ready-devices" } }, "answer": { "v": 1, "ok": true } },
+    { "name": "changed without a state", "request": { "v": 1, "op": "changed" }, "answer": { "v": 1, "error": { "code": "bad-request", "text": "" } } },
+    { "name": "changed with a list", "request": { "v": 1, "op": "changed", "state": [] }, "answer": { "v": 1, "error": { "code": "bad-request", "text": "" } } },
+    { "name": "open after Awaydesk was installed", "given": { "openedOnInstall": false }, "request": { "v": 1, "op": "open", "reason": "installed" }, "answer": { "v": 1, "opened": true } },
+    { "name": "open after Awaydesk was installed, on a PC where that was done before", "given": { "openedOnInstall": true }, "request": { "v": 1, "op": "open", "reason": "installed" }, "answer": { "v": 1, "opened": false } },
+    { "name": "open from Awaydesk's own command", "given": { "openedOnInstall": true }, "request": { "v": 1, "op": "open", "reason": "command" }, "answer": { "v": 1, "opened": true } },
+    { "name": "open for a reason the plan does not name", "request": { "v": 1, "op": "open", "reason": "newDevice" }, "answer": { "v": 1, "opened": false } },
+    { "name": "open without a reason", "request": { "v": 1, "op": "open" }, "answer": { "v": 1, "error": { "code": "bad-request", "text": "" } } },
+    { "name": "open with a number", "request": { "v": 1, "op": "open", "reason": 5 }, "answer": { "v": 1, "error": { "code": "bad-request", "text": "" } } },
+    { "name": "an op that does not exist", "request": { "v": 1, "op": "act", "action": "start", "args": {} }, "answer": { "v": 1, "error": { "code": "unknown-op", "text": "" } } }
+  ],
+  "words": {
+    "ready-devices": ["Connected 3 days ago", "Connected 2 hours ago"],
+    "notice": ["Connected 3 days ago", "Connected just now"]
+  }
+}
