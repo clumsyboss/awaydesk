@@ -2,11 +2,12 @@ const assert = require('assert')
 const cp = require('child_process')
 const fs = require('fs')
 const os = require('os')
+const { inTemp } = require('./in-temp')
 const path = require('path')
 const WebSocket = require('ws')
 
 const HOME = os.homedir()
-assert.ok(process.env.CLAUDE_HUB_LOGINS_TEST === '1' && HOME.startsWith(os.tmpdir()), 'run this from test/run.js, with a throwaway home folder')
+assert.ok(process.env.CLAUDE_HUB_LOGINS_TEST === '1' && inTemp(HOME), 'run this from test/run.js, with a throwaway home folder')
 
 const { createServer } = require('../src/server')
 const { Hub } = require('../src/sessions')

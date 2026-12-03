@@ -96,16 +96,19 @@ function makeProxy(target, touch, phoneOrigin, allowed, guard) {
     return no ? [502, no.why, no.done] : null
   }
   const after = (no) => { if (no && typeof no[2] === 'function') setTimeout(no[2], 50) }
-  const srv = http.createServer(async (req, res) => {
+  const srv = http.createServer((req, res) => { onRequest(req, res).catch(() => res.destroy()) })
+  async function onRequest(req, res) {
     let no
     try { no = await refusal(req) } catch { no = [502, 'The app on the PC isn’t answering.'] }
     if (no) { res.writeHead(no[0], { 'Content-Type': 'text/plain; charset=utf-8', Connection: 'close' }).end(no[1], () => after(no)); return }
     touch()
     const up = http.request({ host: target.host, port: target.port, method: req.method, path: req.url, headers: headersFor(req, target.port, phoneOrigin()) }, (ur) => {
       clearTimeout(wait)
-      const headers = responseHeaders(ur.headers)
-      if (headers.location) headers.location = locationFor(headers.location, target.port, phoneOrigin())
-      res.writeHead(ur.statusCode, ur.statusMessage, headers)
+      try {
+        const headers = responseHeaders(ur.headers)
+        if (headers.location) headers.location = locationFor(headers.location, target.port, phoneOrigin())
+        res.writeHead(ur.statusCode, ur.statusMessage, headers)
+      } catch { ur.destroy(); res.destroy(); return }
       ur.pipe(res)
       ur.on('error', () => res.destroy())
     })
@@ -114,8 +117,9 @@ function makeProxy(target, touch, phoneOrigin, allowed, guard) {
     req.pipe(up)
     req.on('error', () => up.destroy())
     res.on('close', () => { clearTimeout(wait); if (!res.writableFinished) up.destroy() })
-  })
-  srv.on('upgrade', async (req, socket, head) => {
+  }
+  srv.on('upgrade', (req, socket, head) => { onUpgrade(req, socket, head).catch(() => socket.destroy()) })
+  async function onUpgrade(req, socket, head) {
     socket.on('error', () => socket.destroy())
     let no
     try { no = await refusal(req) } catch { no = [502, 'The app on the PC isn’t answering.'] }
@@ -149,15 +153,21 @@ function makeProxy(target, touch, phoneOrigin, allowed, guard) {
     const keep = setInterval(touch, 60000)
     keep.unref()
     socket.on('close', () => clearInterval(keep))
-  })
+  }
   srv.on('clientError', (e, socket) => socket.destroy())
   return srv
 }
 
-const listenOn = (srv, port, host) => new Promise((resolve, reject) => {
+const kindOf = (e) => String((e && e.code) || (e && e.name) || 'error').replace(/[^A-Za-z0-9_]/g, '').slice(0, 40) || 'error'
+const watched = new WeakSet()
+const listenOn = (srv, port, host, log) => new Promise((resolve, reject) => {
   const fail = (e) => reject(e)
   srv.once('error', fail)
-  srv.listen(port, host, () => { srv.off('error', fail); resolve(srv.address().port) })
+  srv.listen(port, host, () => {
+    srv.off('error', fail)
+    if (!watched.has(srv)) { watched.add(srv); srv.on('error', (e) => { try { log('a shared app\'s port had a fault (' + kindOf(e) + ')') } catch {  } }) }
+    resolve(srv.address().port)
+  })
 })
 const closeServer = (srv) => new Promise((r) => { try { srv.close(() => r()); if (srv.closeAllConnections) srv.closeAllConnections() } catch { r() } })
 
@@ -371,7 +381,7 @@ class Sharing extends EventEmitter {
         const allowed = (req) => isLoopback(req.socket.remoteAddress) && typeof req.headers['tailscale-user-login'] === 'string' &&
           req.headers['tailscale-user-login'].toLowerCase() === owner
         const srv = makeProxy({ host: app.host, port }, touch, origin, allowed, guard)
-        const local = await listenOn(srv, 0, '127.0.0.1')
+        const local = await listenOn(srv, 0, '127.0.0.1', this.log)
         s.servers.push(srv)
         s.ports.push(local)
         this.ownPort(local)
@@ -397,7 +407,7 @@ class Sharing extends EventEmitter {
         if (!me.ips.size) throw new PlainError('Tailscale doesn’t say which devices are yours, so sharing can’t be kept to your own devices.')
         const srv = makeProxy({ host: app.host, port }, touch, origin, (req) => this.fromOwnerDevice(req.socket.remoteAddress), guard)
         let at
-        try { at = await listenOn(srv, port, ips[0]) } catch { at = await listenOn(srv, 0, ips[0]); s.ports.push(at); this.ownPort(at) }
+        try { at = await listenOn(srv, port, ips[0], this.log) } catch { at = await listenOn(srv, 0, ips[0], this.log); s.ports.push(at); this.ownPort(at) }
         s.servers.push(srv)
         s.phoneUrl = 'http://' + ips[0] + ':' + at + '/'
         this.shared.set(port, s)

@@ -1,6 +1,6 @@
 {
   "name": "remote-cc-hub",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "description": "Every Claude Code chat on your PC, from any device.",
   "main": "src/server.js",

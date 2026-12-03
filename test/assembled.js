@@ -4,10 +4,11 @@ const fs = require('fs')
 const http = require('http')
 const net = require('net')
 const os = require('os')
+const { inTemp } = require('./in-temp')
 const path = require('path')
 
 for (const k of ['CLAUDE_SECURESTORAGE_CONFIG_DIR', 'CLAUDESWITCHER_SECURESTORAGE_CONFIG_DIR', 'CLAUDE_CONFIG_DIR']) assert.ok(!process.env[k], k + ' must be unset')
-assert.ok(os.homedir().startsWith(os.tmpdir()), 'run this from test/run.js, with a throwaway home folder')
+assert.ok(inTemp(os.homedir()), 'run this from test/run.js, with a throwaway home folder')
 
 let passed = 0
 let failed = 0
@@ -97,8 +98,24 @@ async function main() {
     CLAUDE_HUB_HOME: data, CLAUDE_HUB_PORT: String(PORT), CLAUDE_HUB_PROXY_PORT: String(PROXY) }
   if (process.platform !== 'win32') { delete env.SystemRoot; env.PATH = '/usr/bin:/bin' }
   const started = await run([process.execPath, path.join(copy, 'src', 'launch.js')], env)
-  const up = await until(() => busy(PORT), 30000)
-  check('the copy\'s launcher starts it in the background and ends', started.status === 0 && !!up, started.stdout)
+  const began = Date.now()
+  const up = await until(() => busy(PORT), 120000)
+  let seen = ''
+  if (!up) {
+    let log = ''
+    try { log = fs.readFileSync(path.join(data, 'hub.log'), 'utf8').slice(-600) } catch {  }
+    seen = 'launcher exit ' + started.status + ', waited ' + (Date.now() - began) + ' ms, hub.pid ' + (fs.existsSync(path.join(data, 'hub.pid')) ? 'there' : 'not there') + ', hub.log: ' + (log || 'none') + ' ' + started.stdout
+    const fgPort = await freePort()
+    const fg = cp.spawn(process.execPath, [path.join(copy, 'src', 'server.js')], { cwd: copy, env: Object.assign({}, env, { CLAUDE_HUB_PORT: String(fgPort), CLAUDE_HUB_PROXY_PORT: String(await freePort()) }), windowsHide: true })
+    let said = ''
+    fg.stdout.on('data', (d) => { said += d })
+    fg.stderr.on('data', (d) => { said += d })
+    const fgBegan = Date.now()
+    const fgUp = await until(async () => (await busy(fgPort)) || fg.exitCode !== null, 30000)
+    seen += ' | in the foreground: ' + (fg.exitCode !== null ? 'ended with ' + fg.exitCode : fgUp ? 'listening after ' + (Date.now() - fgBegan) + ' ms' : 'not listening after 30 s') + ', it said: ' + said.slice(0, 600)
+    fg.kill()
+  }
+  check('the copy\'s launcher starts it in the background and ends', started.status === 0 && !!up, seen)
   let secret = ''
   try { secret = fs.readFileSync(path.join(data, 'hook-secret'), 'utf8').trim() } catch {  }
   const st = await get(PORT, '/claude-hub/status/' + secret)

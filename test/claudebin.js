@@ -1,10 +1,11 @@
 const assert = require('assert')
 const fs = require('fs')
 const os = require('os')
+const { inTemp } = require('./in-temp')
 const path = require('path')
 
 for (const k of ['CLAUDE_SECURESTORAGE_CONFIG_DIR', 'CLAUDESWITCHER_SECURESTORAGE_CONFIG_DIR', 'CLAUDE_CONFIG_DIR']) assert.ok(!process.env[k], k + ' must be unset')
-assert.ok(process.env.CLAUDE_HUB_HOME && path.resolve(process.env.CLAUDE_HUB_HOME).startsWith(path.resolve(os.tmpdir())), 'CLAUDE_HUB_HOME must be a temp folder (run from test/run.js)')
+assert.ok(process.env.CLAUDE_HUB_HOME && inTemp(process.env.CLAUDE_HUB_HOME), 'CLAUDE_HUB_HOME must be a temp folder (run from test/run.js)')
 
 const B = require('../src/claudebin')
 const { Hub } = require('../src/sessions')

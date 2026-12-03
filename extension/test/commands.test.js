@@ -34,7 +34,7 @@ function holdMessages(re) {
 async function main() {
   console.log('-- the manifest --')
   check('publisher clumsyboss, name awaydesk, display name and version as decided', pkg.publisher === 'clumsyboss' && pkg.name === 'awaydesk' &&
-    pkg.displayName === 'Awaydesk: Remote AI Hub' && pkg.version === '0.2.0')
+    pkg.displayName === 'Awaydesk: Remote AI Hub' && pkg.version === '0.2.1')
   check('runs on the Windows side (extensionKind ui) and starts with onStartupFinished', JSON.stringify(pkg.extensionKind) === '["ui"]' &&
     JSON.stringify(pkg.activationEvents) === '["onStartupFinished"]' && pkg.main === './extension.js')
   const ids = pkg.contributes.commands.map((c) => c.command)
@@ -153,7 +153,7 @@ async function main() {
   check('the PC is set up by the engine, and the pop-up is not asked to open by it', sr.result === 'done' && sw2.opens().length === 1)
   await fake.commands['awaydesk.showStatus']()
   const s = lastOut()
-  check('Show status: the Hub running, its version, folder, Node, data folder, ports', /The Hub: running, version 0\.2\.0, since .*, process \d+\./.test(s) && s.includes('Its folder: ' + path.join(w.ROOT, '0.1.0', 'hub')) &&
+  check('Show status: the Hub running, its version, folder, Node, data folder, ports', /The Hub: running, version 0\.2\.1, since .*, process \d+\./.test(s) && s.includes('Its folder: ' + path.join(w.ROOT, '0.1.0', 'hub')) &&
     s.includes('Node: v') && s.includes('Data folder: ' + w.DATA) && s.includes('Ports: ' + w.PORT + ' on this PC, ' + w.PROXY + ' for HTTPS through Tailscale.'), s)
   check('Show status: Claude Code, hooks, start with Windows, and Remote access not set up yet (no "phone")', /Claude Code: not found\. .+/.test(s) && /Hooks in Claude Code's settings: yes/.test(s) &&
     /Starts with Windows: yes\./.test(s) && /Remote access: not set up yet\./.test(s) && /Awaydesk is set up: the copy in use is version 0\.1\.0/.test(s) && !/phone/i.test(s))

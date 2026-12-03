@@ -123,6 +123,8 @@ export type NewChat = {
 const RECONNECT_MS = 2000
 const RESULTS_KEPT = 60
 const RESULT_WAIT_MS = 20000
+const MAX_MESSAGE_BYTES = 2 * 1024 * 1024
+const MAX_TEXT_SENT = 200 * 1024 + 1
 
 export const agentKey = (chatId: string, ref: string) => `a:${chatId}/${ref}`
 
@@ -634,7 +636,15 @@ export class Hub {
 
   private send(message: Record<string, unknown>): boolean {
     if (this.ws?.readyState !== WebSocket.OPEN) return false
-    this.ws.send(JSON.stringify(message))
+    const text = message.text
+    const json = JSON.stringify(
+      typeof text === "string" && text.length > MAX_TEXT_SENT
+        ? { ...message, text: text.slice(0, MAX_TEXT_SENT) }
+        : message
+    )
+    if (json.length * 3 > MAX_MESSAGE_BYTES && new TextEncoder().encode(json).length > MAX_MESSAGE_BYTES)
+      return false
+    this.ws.send(json)
     return true
   }
 

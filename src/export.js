@@ -36,7 +36,8 @@ function safeFileName(title, ext) {
 
 const asciiName = (name) => name.replace(/[^\x20-\x7e]/g, '_').replace(/["\\%]/g, '_')
 
-function disposition(name) {
+function disposition(raw) {
+  const name = String(raw).replace(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, '�')
   return 'attachment; filename="' + asciiName(name) + '"; filename*=UTF-8\'\'' + encodeURIComponent(name).replace(/['()*]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase())
 }
 

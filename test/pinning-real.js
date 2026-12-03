@@ -1,9 +1,10 @@
 const assert = require('assert')
 const fs = require('fs')
 const os = require('os')
+const { inTemp } = require('./in-temp')
 const path = require('path')
 
-assert.ok(process.env.CLAUDE_HUB_PINNING_TEST === '1' && os.homedir().startsWith(os.tmpdir()), 'run this from test/run.js, with a throwaway home folder')
+assert.ok(process.env.CLAUDE_HUB_PINNING_TEST === '1' && inTemp(os.homedir()), 'run this from test/run.js, with a throwaway home folder')
 
 const REAL = process.env.SWITCHER_REQUESTS || path.join(__dirname, '..', '..', 'switcher-for-claude-code', 'lib', 'requests.js')
 if (!fs.existsSync(REAL)) { console.log('  skip the real lib/requests.js is not at ' + REAL + '\n\n0 passed, 0 failed'); process.exit(0) }

@@ -4,11 +4,12 @@ const fs = require('fs')
 const http = require('http')
 const net = require('net')
 const os = require('os')
+const { inTemp, inside } = require('./in-temp')
 const path = require('path')
 
 for (const k of ['CLAUDE_SECURESTORAGE_CONFIG_DIR', 'CLAUDESWITCHER_SECURESTORAGE_CONFIG_DIR', 'CLAUDE_CONFIG_DIR']) assert.ok(!process.env[k], k + ' must be unset')
 const HOME = os.homedir()
-assert.ok(HOME.startsWith(os.tmpdir()) && String(process.env.APPDATA || '').startsWith(HOME) && String(process.env.CLAUDE_HUB_HOME || '').startsWith(HOME),
+assert.ok(inTemp(HOME) && !!process.env.APPDATA && inside(process.env.APPDATA, HOME) && !!process.env.CLAUDE_HUB_HOME && inside(process.env.CLAUDE_HUB_HOME, HOME),
   'run this from test/run.js, with a throwaway home folder, APPDATA and CLAUDE_HUB_HOME')
 
 let passed = 0

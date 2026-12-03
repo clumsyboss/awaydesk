@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1
+
+- Fixed: a malformed request could stop Awaydesk until it was started again.
+
 ## 0.2.0
 
 **First release.** Use the Claude Code chats on your Windows PC from your phone, tablet or laptop.

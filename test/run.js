@@ -2062,6 +2062,17 @@ async function main() {
     fs.rmSync(home, { recursive: true, force: true })
   }
 
+  {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-hub-stays-up-home-'))
+    const env = Object.assign({}, process.env, { HOME: home, USERPROFILE: home, CLAUDE_HUB_HOME: path.join(home, '.claude-hub'), CLAUDE_HUB_STAYS_UP_TEST: '1' })
+    for (const k of ['CLAUDE_SECURESTORAGE_CONFIG_DIR', 'CLAUDESWITCHER_SECURESTORAGE_CONFIG_DIR', 'CLAUDE_CONFIG_DIR']) delete env[k]
+    const r = require('child_process').spawnSync(process.execPath, [path.join(__dirname, 'stays-up.js')], { env, encoding: 'utf8', timeout: 240000 })
+    process.stdout.write(r.stdout || '')
+    if (r.stderr) process.stderr.write(r.stderr)
+    countChild(r, 'test/stays-up.js')
+    fs.rmSync(home, { recursive: true, force: true })
+  }
+
   for (const file of ['claudebin.js', 'hub-status.js', 'remove.js', 'assembled.js']) {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-hub-ext-home-'))
     const env = Object.assign({}, process.env, { HOME: home, USERPROFILE: home, APPDATA: path.join(home, 'AppData', 'Roaming'), CLAUDE_HUB_HOME: path.join(home, '.claude-hub') })
@@ -2082,6 +2093,21 @@ async function main() {
     if (r.stderr) process.stderr.write(r.stderr)
     countChild(r, 'test/' + file)
     fs.rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+  }
+
+  {
+    const { inTemp, inside } = require('./in-temp')
+    const here = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-hub-intemp-'))
+    const long = fs.realpathSync.native(os.tmpdir())
+    const other = fs.realpathSync.native(os.homedir())
+    check('the guard: a folder made in the temp folder is inside it', inTemp(here) && inTemp(fs.realpathSync.native(here)))
+    check('the guard: a folder that is not made yet, under it, is inside it', inTemp(path.join(long, 'not', 'made', 'yet')))
+    check('the guard: the temp folder spelled in capitals, or with a detour through another folder, is the same one', inTemp(long.toUpperCase()) && inTemp(path.join(long, 'x', '..')) && inTemp(path.join(os.tmpdir(), 'a', '..', 'b')))
+    check('the guard: a folder whose name only begins like the temp folder\'s is refused', !inTemp(os.tmpdir() + '-other') && !inTemp(long + 'x'))
+    check('the guard: the parent of the temp folder and the drive\'s top folder are refused', !inTemp(path.dirname(long)) && !inTemp(path.parse(long).root) && !inTemp(path.join(long, '..', '..')))
+    check('the guard: the real home folder of whoever runs this is refused', !inTemp(other) && !inTemp(os.homedir()))
+    check('the guard: a folder inside a home folder is inside it, and one beside it is not', inside(path.join(long, 'AppData'), long) && !inside(path.join(long, '..'), long))
+    fs.rmSync(here, { recursive: true, force: true })
   }
 
   {

@@ -2,10 +2,11 @@ const assert = require('assert')
 const fs = require('fs')
 const http = require('http')
 const os = require('os')
+const { inTemp } = require('./in-temp')
 const path = require('path')
 const WebSocket = require('ws')
 
-assert.ok(process.env.CLAUDE_HUB_PHASE3_TEST === '1' && os.homedir().startsWith(os.tmpdir()), 'run this from test/run.js, with a throwaway home folder')
+assert.ok(process.env.CLAUDE_HUB_PHASE3_TEST === '1' && inTemp(os.homedir()), 'run this from test/run.js, with a throwaway home folder')
 
 const { LocalApps, portAllowed, localUrl, webUrl, folderOf, parseNetstat, parseTasklist, debugPortsOf, looksLikeDebugger } = require('../src/localapps')
 const { Sharing, headersFor, locationFor, withoutHubCookie, responseHeaders, filterHead, cleanupLeftovers } = require('../src/sharing')
@@ -301,7 +302,7 @@ async function main() {
     check('a picture: id and size', /^[0-9a-f]{32}$/.test(r.id) && r.width === 412 && r.height === 915)
     const a = runs[0].args
     const prof = a.find((x) => x.startsWith('--user-data-dir=')).slice(16)
-    check('headless, a throwaway profile, the page address last as one argument', a.includes('--headless=new') && prof.startsWith(os.tmpdir()) && a[a.length - 1] === 'http://localhost:5173/')
+    check('headless, a throwaway profile, the page address last as one argument', a.includes('--headless=new') && inTemp(prof) && a[a.length - 1] === 'http://localhost:5173/')
     check('the throwaway profile is deleted after', await until(() => !fs.existsSync(prof), 5000))
     check('the picture is kept and found by id', snaps.file(r.id) && snaps.file(r.id).size === 33 && pngSize(fs.readFileSync(snaps.file(r.id).path)).width === 412)
     check('ids that aren\'t ours are not found', !snaps.file('../x') && !snaps.file('A'.repeat(32)) && !snaps.file('0'.repeat(32)))

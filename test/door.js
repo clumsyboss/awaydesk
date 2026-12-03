@@ -3,10 +3,11 @@ const fs = require('fs')
 const http = require('http')
 const net = require('net')
 const os = require('os')
+const { inTemp } = require('./in-temp')
 const path = require('path')
 const WebSocket = require('ws')
 
-assert.ok(process.env.CLAUDE_HUB_DOOR_TEST === '1' && os.homedir().startsWith(os.tmpdir()), 'run this from test/run.js, with a throwaway home folder')
+assert.ok(process.env.CLAUDE_HUB_DOOR_TEST === '1' && inTemp(os.homedir()), 'run this from test/run.js, with a throwaway home folder')
 for (const k of ['CLAUDE_SECURESTORAGE_CONFIG_DIR', 'CLAUDESWITCHER_SECURESTORAGE_CONFIG_DIR', 'CLAUDE_CONFIG_DIR']) assert.ok(!process.env[k], k + ' must be unset')
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-hub-door-'))

@@ -46,6 +46,7 @@ const DATA = process.env.CLAUDE_HUB_HOME || path.join(os.homedir(), '.claude-hub
 const WEB = process.env.CLAUDE_HUB_WEB || path.join(__dirname, '..', 'web', 'dist')
 const PUBLIC = new Set(['/manifest.webmanifest', '/icon.svg', '/icon-192.png', '/icon-512.png', '/icon-maskable-512.png', '/sw.js'])
 const ASSET = /^\/assets\/[\w-][\w.-]*$/
+const MAX_MESSAGE_BYTES = 2 * 1024 * 1024
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2' }
 const RESET_MARGIN_MS = 30 * 1000
@@ -120,6 +121,18 @@ function same(a, b) {
   return x.length === y.length && crypto.timingSafeEqual(x, y)
 }
 
+const kindOf = (e) => String((e && e.code) || (e && e.name) || 'error').replace(/[^A-Za-z0-9_]/g, '').slice(0, 40) || 'error'
+
+function assetNamesIn(dir) {
+  try { return new Set(fs.readdirSync(path.join(dir, 'assets'), { withFileTypes: true }).filter((d) => d.isFile()).map((d) => d.name)) } catch { return new Set() }
+}
+
+function keepRunning(log) {
+  if (keepRunning.on) return
+  keepRunning.on = true
+  process.on('unhandledRejection', (e) => { try { log('a background task failed (' + kindOf(e) + ')') } catch {  } })
+}
+
 function cookieToken(req) {
   const m = (req.via === 'pipe' ? /(?:^|;\s*)__Host-hub=([a-f0-9]{64})/ : /(?:^|;\s*)hub=([a-f0-9]{64})/).exec(req.headers.cookie || '')
   return m ? m[1] : null
@@ -135,6 +148,7 @@ const fromOtherSite = (req) => { const site = req.headers['sec-fetch-site']; ret
 function createServer(opts) {
   const o = opts || {}
   const token = o.token || loadToken(DATA)
+  const assetNames = assetNamesIn(WEB)
   const accounts = o.accounts || new Accounts()
   const uploads = o.uploads || new Uploads(o.uploadsDir || path.join(DATA, 'uploads'))
   uploads.cleanup()
@@ -281,9 +295,20 @@ function createServer(opts) {
     return true
   }
 
+  function oneConnection(what, fn) {
+    return (req, resOrSocket, head) => {
+      try { fn(req, resOrSocket, head) } catch (e) {
+        log(what + ' could not be handled and its connection was closed (' + kindOf(e) + ')')
+        try { (req.socket || resOrSocket).destroy() } catch {  }
+      }
+    }
+  }
+  function urlOf(req) { try { return new URL(req.url, 'http://x') } catch { return null } }
+
   function handle(req, res, via) {
     req.via = via
-    const url = new URL(req.url, 'http://x')
+    const url = urlOf(req)
+    if (!url) { if (via === 'pipe') req.socket.destroy(); else res.writeHead(400, { Connection: 'close' }).end(); return }
     if (via === 'pipe' && !pipeGate(req, res, url)) return
     const fromAfar = via !== 'local'
     const hm = /^\/claude-hub\/hooks\/([a-f0-9]{64})\/(permission|pretooluse|notification)$/.exec(url.pathname)
@@ -346,12 +371,15 @@ function createServer(opts) {
           log('Remote access: a new address was made, and ' + removed + (removed === 1 ? ' device was' : ' devices were') + ' removed (from the extension)')
           answer(Object.assign({ ok: true }, pipe.status()))
         } else res.writeHead(400).end()
-      }, () => res.writeHead(400).end())
+      }, () => res.writeHead(400).end()).catch((e) => { log('a pipe command could not be handled (' + kindOf(e) + ')'); if (!res.headersSent) res.writeHead(500).end(); else res.destroy() })
       return
     }
     if (hm || url.pathname.startsWith('/claude-hub/')) {
       if (!hm || fromAfar || req.method !== 'POST' || !loopback(req) || !same(hm[1], hookSecret)) { res.writeHead(404).end(); return }
-      hook(hm[2], req, res)
+      hook(hm[2], req, res).catch((e) => {
+        log('a hook could not be handled (' + kindOf(e) + ')')
+        if (!res.headersSent) res.writeHead(200, { 'Content-Type': 'application/json' }).end('{}')
+      })
       return
     }
     if (url.pathname === '/' && url.searchParams.has('t')) {
@@ -381,8 +409,9 @@ function createServer(opts) {
       readJson(req, 1024).then((body) => {
         const name = nameFor(req.headers['user-agent'])
         const ticket = body && typeof body.ticket === 'string' ? body.ticket : null
+        const code = body && (typeof body.code === 'string' || typeof body.code === 'number') ? body.code : null
         if (!ticket && via === 'pipe') { failed(body && body.code != null ? 'ticketOnly' : 'invalid'); return }
-        const dev = ticket ? devices.redeemTicket(ticket, name, req.headers['user-agent']) : body && devices.redeem(body.code, name, req.headers['user-agent'])
+        const dev = ticket ? devices.redeemTicket(ticket, name, req.headers['user-agent']) : body && devices.redeem(code, name, req.headers['user-agent'])
         if (!dev) {
           if (via === 'pipe') failed('invalid')
           else json(403, ticket ? { ok: false, reason: 'invalid' } : { ok: false })
@@ -391,7 +420,7 @@ function createServer(opts) {
         log('a new device signed in with a pairing ' + (ticket ? 'link' : 'code') + ' (' + via + '): ' + name)
         newDevice(dev, name, via)
         json(200, { ok: true }, { 'Set-Cookie': signIn(dev, via) })
-      })
+      }).catch((e) => { log('a pairing request could not be handled (' + kindOf(e) + ')'); if (!res.headersSent) res.writeHead(500).end(); else res.destroy() })
       return
     }
     if (url.pathname === '/upload') {
@@ -453,24 +482,33 @@ function createServer(opts) {
           if (!res.headersSent && !res.destroyed) res.writeHead(status, plain).end(e instanceof FileError ? e.message : 'That file couldn’t be read.')
           return
         }
-        const headers = {
-          'Content-Type': f.type,
-          'Content-Length': f.size,
-          'Content-Disposition': (f.inline ? 'inline' : 'attachment') + "; filename*=UTF-8''" + encodeURIComponent(f.name),
-          'Cache-Control': 'private, no-store',
-          'Content-Security-Policy': "sandbox; default-src 'none'; frame-ancestors 'none'",
-          'Cross-Origin-Resource-Policy': 'same-origin',
-          'X-Content-Type-Options': 'nosniff',
+        let handed = false
+        try {
+          const headers = {
+            'Content-Type': f.type,
+            'Content-Length': f.size,
+            'Content-Disposition': (f.inline ? 'inline' : 'attachment') + "; filename*=UTF-8''" + encodeURIComponent(f.name),
+            'Cache-Control': 'private, no-store',
+            'Content-Security-Policy': "sandbox; default-src 'none'; frame-ancestors 'none'",
+            'Cross-Origin-Resource-Policy': 'same-origin',
+            'X-Content-Type-Options': 'nosniff',
+          }
+          if (req.method === 'HEAD' || f.size === 0 || res.destroyed) {
+            handed = true
+            fs.close(f.fd, () => {})
+            release()
+            if (!res.destroyed) res.writeHead(200, headers).end()
+            return
+          }
+          res.writeHead(200, headers)
+          const stream = fs.createReadStream(null, { fd: f.fd, start: 0, end: f.size - 1 })
+          handed = true
+          pipeline(stream, res, () => release())
+        } catch (e) {
+          if (!handed) { fs.close(f.fd, () => {}); release() }
+          throw e
         }
-        if (req.method === 'HEAD' || f.size === 0 || res.destroyed) {
-          fs.close(f.fd, () => {})
-          release()
-          if (!res.destroyed) res.writeHead(200, headers).end()
-          return
-        }
-        res.writeHead(200, headers)
-        pipeline(fs.createReadStream(null, { fd: f.fd, start: 0, end: f.size - 1 }), res, () => release())
-      })()
+      })().catch((e) => { log('a file download could not be handled (' + kindOf(e) + ')'); if (!res.headersSent) res.writeHead(500).end(); else res.destroy() })
       return
     }
     const xm = /^\/export\/([0-9a-f-]{36})$/.exec(url.pathname)
@@ -541,7 +579,7 @@ function createServer(opts) {
       pipeline(fs.createReadStream(file), res, () => {})
       return
     }
-    if (PUBLIC.has(url.pathname) || ASSET.test(url.pathname)) {
+    if (PUBLIC.has(url.pathname) || (ASSET.test(url.pathname) && assetNames.has(url.pathname.slice('/assets/'.length)))) {
       const hashed = url.pathname.startsWith('/assets/')
       fs.readFile(path.join(WEB, url.pathname), (err, body) => {
         if (err) { res.writeHead(404).end(); return }
@@ -579,7 +617,7 @@ function createServer(opts) {
     })
   }
 
-  const wss = new WebSocketServer({ noServer: true, maxPayload: 256 * 1024 })
+  const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE_BYTES })
   const send = (ws, msg) => { if (ws.readyState === 1) ws.send(JSON.stringify(msg)) }
   const all = (msg) => { for (const ws of wss.clients) send(ws, msg) }
 
@@ -968,7 +1006,8 @@ function createServer(opts) {
     for (const q of remote.pendingPermissions()) {
       const c = lastChats.find((x) => x.id === q.chatId)
       if (!c) { remote.settle(q.reqId, null, 'stopped'); continue }
-      const state = c.file && chats.toolCallState ? chats.toolCallState(c.file, q.tool, q.input) : null
+      let state = null
+      try { state = c.file && chats.toolCallState ? chats.toolCallState(c.file, q.tool, q.input) : null } catch {  }
       if (state && state.done) remote.settle(q.reqId, null, 'elsewhere')
     }
   }
@@ -1014,7 +1053,14 @@ function createServer(opts) {
     }
   }
 
-  const scanTimer = setInterval(() => rescan(false), o.scanMs || 2000)
+  let scanFaultAt = 0
+  const scanTimer = setInterval(() => {
+    try { rescan(false) } catch (e) {
+      if (Date.now() - scanFaultAt < 60 * 1000) return
+      scanFaultAt = Date.now()
+      log('the scan of the chats failed (' + kindOf(e) + ')')
+    }
+  }, o.scanMs || 2000)
   rescan(false)
   schedules.load()
 
@@ -1067,6 +1113,7 @@ function createServer(opts) {
     ws.deviceName = who ? who.name : null
     ws.via = VIA.includes(req.via) ? req.via : 'local'
     ws.lastPong = Date.now()
+    ws.on('error', (e) => log('a live connection was closed after a fault (' + kindOf(e) + ')'))
     ws.on('pong', () => { ws.lastPong = Date.now() })
     ws.watchRuns = new Set()
     ws.behindRuns = new Set()
@@ -1093,7 +1140,9 @@ function createServer(opts) {
       ws.watchId = id
       ws.tail = tail
       watch = { id, timer: setInterval(() => {
-        for (const event of tail.poll()) send(ws, { type: 'event', id, event })
+        let events = []
+        try { events = tail.poll() } catch {  }
+        for (const event of events) send(ws, { type: 'event', id, event })
       }, o.tailMs || 1000) }
     }
     ws.on('close', unwatch)
@@ -1446,7 +1495,8 @@ function createServer(opts) {
 
   function upgrade(req, socket, head, via) {
     req.via = via
-    const url = new URL(req.url, 'http://x')
+    const url = urlOf(req)
+    if (!url) { socket.destroy(); return }
     if (via === 'pipe') {
       clearTimeout(socket.headTimer)
       if (!pipeHost || req.headers.host !== pipeHost || !door.upgradesAllowed(socket.pipeAddress)) { socket.destroy(); return }
@@ -1483,8 +1533,8 @@ function createServer(opts) {
   }, HEARTBEAT_MS)
   heartbeat.unref()
 
-  const pipeHttp = http.createServer((req, res) => handle(req, res, 'pipe'))
-  pipeHttp.on('upgrade', (req, socket, head) => upgrade(req, socket, head, 'pipe'))
+  const pipeHttp = http.createServer(oneConnection('a request', (req, res) => handle(req, res, 'pipe')))
+  pipeHttp.on('upgrade', oneConnection('an upgrade', (req, socket, head) => upgrade(req, socket, head, 'pipe')))
   pipeHttp.on('clientError', (e, socket) => socket.destroy())
   let closing = false
   function acceptPipe(socket, info) {
@@ -1559,10 +1609,11 @@ function createServer(opts) {
     const proxied = !!(opts && opts.proxied)
     const via = proxied ? 'tailnet' : 'local'
     return Promise.all(hosts.map((host) => new Promise((resolve, reject) => {
-      const srv = http.createServer((req, res) => handle(req, res, via))
-      srv.on('upgrade', (req, socket, head) => upgrade(req, socket, head, via))
+      const srv = http.createServer(oneConnection('a request', (req, res) => handle(req, res, via)))
+      srv.on('upgrade', oneConnection('an upgrade', (req, socket, head) => upgrade(req, socket, head, via)))
       srv.once('error', reject)
       srv.listen(port, host, () => {
+        srv.on('error', (e) => log('a port of the Hub had a fault (' + kindOf(e) + ')'))
         servers.push(srv)
         if (!hubPorts.includes(srv.address().port)) hubPorts.push(srv.address().port)
         if (!proxied) schedules.begin(o.scheduleMs)
@@ -1633,6 +1684,7 @@ if (require.main === module) {
   const hosts = ['127.0.0.1', ...tailscaleAddresses()]
   app.sharing.cleanup().catch(() => {})
   Promise.all([app.listen(hosts, PORT), app.listen(['127.0.0.1'], PROXY_PORT, { proxied: true })]).then(([bound]) => {
+    keepRunning((s) => out(background ? s : stamp() + '  ' + s))
     const tls = require('./https').status(PROXY_PORT)
     const link = (base) => base + (background ? '' : '/?t=' + app.token)
     out('Awaydesk is running.' + (background ? ' New devices sign in with a code from npm run pair.' : ' Open one of these on your device or this PC (keep the link private):'))
@@ -1657,4 +1709,4 @@ if (require.main === module) {
   for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK']) process.on(sig, quit)
 }
 
-module.exports = { createServer, fileLog, tailscaleAddresses, loadToken, loadHookSecret, PORT, PROXY_PORT, DATA }
+module.exports = { createServer, keepRunning, fileLog, tailscaleAddresses, loadToken, loadHookSecret, PORT, PROXY_PORT, DATA }

@@ -1,11 +1,12 @@
 const assert = require('assert')
 const fs = require('fs')
 const os = require('os')
+const { inTemp } = require('./in-temp')
 const path = require('path')
 const crypto = require('crypto')
 const { execFileSync, spawnSync } = require('child_process')
 
-assert.ok(process.env.CLAUDE_HUB_GITRUN_TEST === '1' && os.homedir().startsWith(os.tmpdir()), 'run this from test/run.js, with a throwaway home folder')
+assert.ok(process.env.CLAUDE_HUB_GITRUN_TEST === '1' && inTemp(os.homedir()), 'run this from test/run.js, with a throwaway home folder')
 for (const k of ['CLAUDE_SECURESTORAGE_CONFIG_DIR', 'CLAUDESWITCHER_SECURESTORAGE_CONFIG_DIR', 'CLAUDE_CONFIG_DIR']) delete process.env[k]
 
 const { Files } = require('../src/files')

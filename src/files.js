@@ -42,6 +42,7 @@ const LANGS = {
   lua: 'lua', r: 'r', dart: 'dart', vue: 'vue', svelte: 'svelte', dockerfile: 'dockerfile', makefile: 'makefile', txt: 'text', log: 'text', csv: 'csv',
 }
 const HOW = { Read: 'read', Edit: 'edit', MultiEdit: 'edit', NotebookEdit: 'edit', Write: 'write' }
+const DEVICE_NAME = /^\s*(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]|conin\$|conout\$)\s*(\..*)?$/i
 
 class FileError extends Error {
   constructor(message, status) { super(message); this.status = status || 403 }
@@ -74,7 +75,7 @@ function shapeOk(p) {
     for (const seg of p.slice(3).split(/[\\/]+/)) {
       if (!seg || seg === '.' || seg === '..') continue
       if (/[. ]$/.test(seg)) return null
-      if (/^\s*(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]|conin\$|conout\$)\s*(\..*)?$/i.test(seg)) return null
+      if (DEVICE_NAME.test(seg)) return null
     }
   } else if (!p.startsWith('/')) return null
   return path.resolve(p)
@@ -871,4 +872,4 @@ function readLines(fd, from, to, countAll) {
   }).then((r) => Object.assign(r, { text: r.text.replace(/\n$/, '') }))
 }
 
-module.exports = { Files, FileError, Jobs, shapeOk, deniedName, parseDiff, onlyFiles, looksBinary, key, HTTP_MAX_BYTES }
+module.exports = { Files, FileError, Jobs, DEVICE_NAME, shapeOk, deniedName, parseDiff, onlyFiles, looksBinary, key, HTTP_MAX_BYTES }

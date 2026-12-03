@@ -1,6 +1,7 @@
 const crypto = require('crypto')
 const fs = require('fs')
 const path = require('path')
+const { DEVICE_NAME } = require('./files')
 
 const MAX_BYTES = 25 * 1024 * 1024
 const MAX_PER_MESSAGE = 10
@@ -10,8 +11,9 @@ const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp
 const ID = /^[0-9a-f-]{36}$/
 
 function safeName(raw) {
-  const base = path.basename(String(raw || '')).replace(/[\u0000-\u001f<>:"/\\|?*]/g, '_').replace(/^[.\s]+|[.\s]+$/g, '')
-  return (base || 'file').slice(-100)
+  const base = path.basename(String(raw || '')).slice(-200).replace(/[\u0000-\u001f<>:"/\\|?*]/g, '_').replace(/^[.\s]+|[.\s]+$/g, '')
+  const name = (base || 'file').slice(-100).replace(/^[\udc00-\udfff]/, '')
+  return DEVICE_NAME.test(name) ? ('_' + name.slice(0, 99)).replace(/[\ud800-\udbff]$/, '') : name
 }
 
 function safeType(raw) {
@@ -43,9 +45,10 @@ class Uploads {
       })
       source.on('end', () => {
         if (tooBig) return
-        out.end(() => {
+        out.end((err) => {
+          if (err) { fail(err); return }
           const u = { id, name: path.basename(file), type: safeType(type), size, at: Date.now() }
-          fs.writeFileSync(path.join(folder, 'meta.json'), JSON.stringify(u), { mode: 0o600 })
+          try { fs.writeFileSync(path.join(folder, 'meta.json'), JSON.stringify(u), { mode: 0o600 }) } catch (e) { fail(e); return }
           resolve(Object.assign({ path: file }, u))
         })
       })
