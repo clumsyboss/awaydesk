@@ -4,7 +4,7 @@
 
 Awaydesk lets you use the Claude Code chats on your own PC from your phone, tablet or laptop.
 Your chats stay on your PC. The other device is a window onto them, through a relay that cannot read the traffic.
-It is free, it needs no sign-up, and it runs on Windows for now.
+It is free, it needs no sign-up, and it runs on Windows and macOS. On a Mac, "PC" on this page means your Mac.
 
 ![A phone showing the list of the Claude Code chats on your PC, with the chat that needs you at the top.](https://github.com/clumsyboss/awaydesk/raw/HEAD/extension/store/store-5-phone-chats.png)
 
@@ -36,7 +36,7 @@ Awaydesk has no screen of its own. It is set up from the **Remote access** butto
 
 - It cannot do anything you could not do sitting at your PC. It adds no new access to Claude and no new accounts.
 - Your devices reach your PC only while the PC is on, awake and connected to the internet, and Awaydesk is running.
-- It runs on Windows only for now. Mac and Linux are planned for later, with no date yet.
+- It runs on Windows and on macOS (Apple silicon and Intel), in VS Code and in the editors built on it. Linux is planned for later, with no date yet.
 - New slots are limited each week, so a new PC may have to wait. It waits and gets in by itself.
 - Each PC may pass 2 GB a day, far more than chats need.
 
@@ -52,8 +52,8 @@ Everything, exactly: the [privacy page](PRIVACY.md).
 
 ## Requirements
 
-- Windows on a 64-bit PC.
-- VS Code, or an editor that installs extensions from Open VSX.
+- Windows on a 64-bit PC, or a Mac with macOS 11 or later (Apple silicon or Intel).
+- VS Code or VS Code Insiders, or an editor that installs extensions from Open VSX, such as Cursor, Windsurf or VSCodium.
 - Claude Code installed on the PC and signed in.
 - Switcher for Claude Code (installed with Awaydesk).
 - An internet connection on the PC and on the other device.
@@ -65,12 +65,12 @@ All of them are in the Command Palette, under **Awaydesk**.
 - **Awaydesk: Remote access** opens the Remote access pop-up in the Switcher. **Awaydesk: Set up** opens it too.
 - **Awaydesk: Show status** and **Awaydesk: Open log** show what Awaydesk is doing.
 - **Awaydesk: Start** and **Awaydesk: Stop** start and stop the program that runs in the background.
-- **Awaydesk: Remove everything** stops it, takes its helpers out of Claude Code's settings, stops it starting with Windows and deletes its copy. You choose whether your devices and settings are kept.
+- **Awaydesk: Remove everything** stops it, takes its helpers out of Claude Code's settings, stops it starting when you sign in to your computer and deletes its copy. You choose whether your devices and settings are kept.
 
 ## Disable or uninstall
 
-- **Disable Awaydesk** (in the Remote access pop-up): every device is removed, Remote access is turned off, and Awaydesk stops and no longer starts with Windows. Its helpers are taken out of Claude Code's settings. This PC keeps its certificate, so turning it on again later is quick. A box in the confirmation also deletes this PC's record on our servers; setting up again then counts as a new PC and may have to wait until tomorrow.
-- **Uninstalling Awaydesk** removes what it put on your PC: it stops it, takes its helpers out of Claude Code's settings, stops it starting with Windows and deletes its copy. It also asks our servers to delete this PC's record. If they cannot be reached at that moment, the record is deleted after 180 days without contact. While another editor on this PC still has Awaydesk, uninstalling it from one editor removes nothing.
+- **Disable Awaydesk** (in the Remote access pop-up): every device is removed, Remote access is turned off, and Awaydesk stops and no longer starts when you sign in to your computer. Its helpers are taken out of Claude Code's settings. This PC keeps its certificate, so turning it on again later is quick. A box in the confirmation also deletes this PC's record on our servers; setting up again then counts as a new PC and may have to wait until tomorrow.
+- **Uninstalling Awaydesk** removes what it put on your PC: it stops it, takes its helpers out of Claude Code's settings, stops it starting when you sign in to your computer and deletes its copy. It also asks our servers to delete this PC's record. If they cannot be reached at that moment, the record is deleted after 180 days without contact. While another editor on this PC still has Awaydesk, uninstalling it from one editor removes nothing.
 - To remove Switcher for Claude Code too, uninstall Awaydesk first. VS Code does not remove the Switcher while Awaydesk needs it.
 
 ## Not made by Anthropic

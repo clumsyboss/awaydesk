@@ -7,8 +7,10 @@ const path = require('path')
 const { PlainError, portAllowed, looksLikeDebugger } = require('./localapps')
 
 const IDLE_MS = 2 * 60 * 60 * 1000
+const MAX_PIPE = 8
+const pipeError = (code) => Object.assign(new PlainError('That couldn’t be shared.'), { pipeCode: code })
 const NEVER_TOUCH = [443, 80, 8443, 10000]
-const HUB_COOKIES = new Set(['hub', '__host-hub', '__secure-hub'])
+const HUB_COOKIES = new Set(['hub', '__host-hub', '__secure-hub', '__host-awaydesk-app'])
 const HOP = new Set(['connection', 'keep-alive', 'proxy-connection', 'proxy-authorization', 'te', 'trailer', 'transfer-encoding', 'upgrade'])
 const RETRY_MS = [2000, 5000, 15000, 30000, 60000, 300000]
 
@@ -40,14 +42,25 @@ function blockedFromApp(name, value) {
   if (k === 'set-cookie') return HUB_COOKIES.has(String(value).split(';')[0].split('=')[0].trim().toLowerCase())
   return false
 }
-function responseHeaders(h) {
+function hostOnlyCookie(c) {
+  const parts = String(c).split(';')
+  const keep = [parts[0]].concat(parts.slice(1).filter((p) => p.split('=')[0].trim().toLowerCase() !== 'domain'))
+  if (!keep.slice(1).some((p) => p.trim().toLowerCase() === 'secure')) keep.push(' Secure')
+  return keep.join(';')
+}
+function responseHeaders(h, pipe) {
   const out = {}
   for (const [k, v] of Object.entries(h)) {
-    if (k.toLowerCase() === 'set-cookie') { const keep = [].concat(v).filter((c) => !blockedFromApp(k, c)); if (keep.length) out[k] = keep; continue }
+    if (k.toLowerCase() === 'set-cookie') { const keep = [].concat(v).filter((c) => !blockedFromApp(k, c)).map((c) => (pipe ? hostOnlyCookie(c) : c)); if (keep.length) out[k] = keep; continue }
     if (!blockedFromApp(k, v)) out[k] = v
+  }
+  if (pipe) {
+    const own = Object.keys(out).find((k) => k.toLowerCase() === 'content-security-policy')
+    out[own || 'content-security-policy'] = own ? [].concat(out[own], FRAME_OWN) : FRAME_OWN
   }
   return out
 }
+const FRAME_OWN = "frame-ancestors 'self'"
 
 function headersFor(req, port, phoneOrigin, upgrade) {
   const h = {}
@@ -76,12 +89,13 @@ function locationFor(v, port, phoneOrigin) {
   return v
 }
 
-function filterHead(text) {
+function filterHead(text, pipe) {
   const lines = text.split('\r\n')
   const keep = [lines[0]]
   for (const line of lines.slice(1)) {
     const i = line.indexOf(':')
     if (i > 0 && blockedFromApp(line.slice(0, i).trim(), line.slice(i + 1).trim())) continue
+    if (pipe && i > 0 && line.slice(0, i).trim().toLowerCase() === 'set-cookie') { keep.push(line.slice(0, i + 1) + ' ' + hostOnlyCookie(line.slice(i + 1).trim())); continue }
     keep.push(line)
   }
   return keep.join('\r\n')
@@ -89,7 +103,7 @@ function filterHead(text) {
 
 const HEADERS_MS = 60000
 
-function makeProxy(target, touch, phoneOrigin, allowed, guard) {
+function makeProxy(target, touch, phoneOrigin, allowed, guard, pipe) {
   const refusal = async (req) => {
     if (!(await allowed(req))) return [403, 'Only your own devices can open this.']
     const no = guard ? await guard() : null
@@ -105,7 +119,7 @@ function makeProxy(target, touch, phoneOrigin, allowed, guard) {
     const up = http.request({ host: target.host, port: target.port, method: req.method, path: req.url, headers: headersFor(req, target.port, phoneOrigin()) }, (ur) => {
       clearTimeout(wait)
       try {
-        const headers = responseHeaders(ur.headers)
+        const headers = responseHeaders(ur.headers, pipe)
         if (headers.location) headers.location = locationFor(headers.location, target.port, phoneOrigin())
         res.writeHead(ur.statusCode, ur.statusMessage, headers)
       } catch { ur.destroy(); res.destroy(); return }
@@ -141,12 +155,22 @@ function makeProxy(target, touch, phoneOrigin, allowed, guard) {
       if (at < 0) { if (buf.length > 64 * 1024) end(); return }
       clearTimeout(wait)
       app.off('data', onHead)
-      socket.write(filterHead(buf.slice(0, at).toString('latin1')) + '\r\n\r\n', 'latin1')
+      const text = buf.slice(0, at).toString('latin1')
+      if (!/^HTTP\/1\.[01] 101[ \r]/.test(text + '\r')) {
+        refused = true
+        socket.unpipe(app)
+        app.destroy()
+        socket.end(Buffer.concat([Buffer.from(filterHead(text, pipe) + '\r\n\r\n', 'latin1'), buf.slice(at + 4)]), () => socket.destroy())
+        setTimeout(() => socket.destroy(), 5000).unref()
+        return
+      }
+      socket.write(filterHead(text, pipe) + '\r\n\r\n', 'latin1')
       if (buf.length > at + 4) socket.write(buf.slice(at + 4))
       app.pipe(socket)
     }
+    let refused = false
     app.on('data', onHead)
-    function end() { clearTimeout(wait); app.destroy(); socket.destroy() }
+    function end() { clearTimeout(wait); app.destroy(); if (!refused) socket.destroy() }
     app.on('error', end)
     app.on('close', end)
     socket.on('close', end)
@@ -211,6 +235,9 @@ class Sharing extends EventEmitter {
     this.setting = new Map()
     this.left = new Map()
     this.busy = new Map()
+    this.piped = new Map()
+    this.pipeBusy = new Map()
+    this.pipeNames = null
     this.tries = 0
     this.closing = false
     this.timer = setInterval(() => this.sweep(), opts.sweepMs || 60000)
@@ -308,23 +335,73 @@ class Sharing extends EventEmitter {
     } catch (e) { this.log('could not note what is shared: ' + e.message) }
   }
 
-  info(s) { return { phoneUrl: s.phoneUrl, since: s.since, until: s.last + this.idleMs } }
-  get(port) { const s = this.shared.get(port); return s ? this.info(s) : null }
-  list() { return [...this.shared.values()].map((s) => Object.assign({ port: s.port }, this.info(s))) }
+  info(s, p) {
+    if (!p) return { phoneUrl: s.phoneUrl, since: s.since, until: s.last + this.idleMs }
+    if (!s) return { phoneUrl: null, since: p.since, until: p.last + this.idleMs, pipe: true }
+    return { phoneUrl: s.phoneUrl, since: Math.min(s.since, p.since), until: Math.max(s.last, p.last) + this.idleMs, pipe: true }
+  }
+  get(port) { const s = this.shared.get(port); const p = this.piped.get(port); return s || p ? this.info(s, p) : null }
+  list() { return [...new Set([...this.shared.keys(), ...this.piped.keys()])].map((port) => Object.assign({ port }, this.get(port))) }
 
-  async share(port) {
+  usePipe(o) { this.pipeNames = o || null }
+  pipeProxy(name) { for (const p of this.piped.values()) if (p.name === name) return p.srv; return null }
+  pipeNameOf(port) { const p = this.piped.get(port); return p ? p.name : null }
+  pipeCount() { return this.piped.size }
+
+  async share(port, o) {
+    if (o && o.via === 'pipe') return this.sharePipe(port)
     if (!portAllowed(port, this.hubPorts) || NEVER_TOUCH.includes(port)) throw new PlainError('That port can’t be shared.')
     if (this.closing) throw new PlainError('The hub is stopping.')
     const had = this.shared.get(port)
-    if (had) { had.last = this.now(); return this.info(had) }
+    if (had) { had.last = this.now(); return this.get(port) }
     if (this.busy.has(port)) return this.busy.get(port)
     const p = this.open(port).finally(() => this.busy.delete(port))
     this.busy.set(port, p)
     return p
   }
 
+  async sharePipe(port) {
+    if (!portAllowed(port, this.hubPorts) || NEVER_TOUCH.includes(port)) throw new PlainError('That port can’t be shared.')
+    if (this.closing) throw new PlainError('The hub is stopping.')
+    const had = this.piped.get(port)
+    if (had) { had.last = this.now(); return Object.assign({ name: had.name }, this.get(port)) }
+    if (this.pipeBusy.has(port)) return this.pipeBusy.get(port)
+    const p = this.openPipe(port).finally(() => this.pipeBusy.delete(port))
+    this.pipeBusy.set(port, p)
+    return p
+  }
+
+  async openPipe(port) {
+    const names = this.pipeNames
+    if (!names) throw pipeError('not-now')
+    const app = await (this.apps.fresh ? this.apps.fresh(port) : this.apps.get(port))
+    if (!app) throw new PlainError('Nothing on this PC is showing a web page on port ' + port + ' now.')
+    if (await this.isDebugger(port, app.host).catch(() => true)) throw new PlainError('Port ' + port + ' is a debugger, not a web page: it can’t be shared.')
+    if (this.piped.size >= MAX_PIPE) throw pipeError('full')
+    const r = await names.add()
+    if (!r || !r.ok) throw pipeError(r && (r.code === 'old-relay' || r.code === 'full') ? r.code : 'not-now')
+    if (this.closing) { names.remove(r.name); throw new PlainError('The hub is stopping.') }
+    const p = { port, host: app.host, pid: app.pid == null ? null : app.pid, started: app.started || null, since: this.now(), last: this.now(),
+      name: r.name, srv: null, check: null, goneSince: null }
+    const touch = () => { p.last = this.now() }
+    p.srv = makeProxy({ host: app.host, port }, touch, () => names.origin(p.name), () => true, this.guardFor(p), true)
+    this.piped.set(port, p)
+    this.log('sharing port ' + port + ' through Remote access')
+    this.emit('change')
+    return Object.assign({ name: p.name }, this.get(port))
+  }
+
+  pipeGone(name) {
+    for (const p of [...this.piped.values()]) {
+      if (p.name !== name) continue
+      this.piped.delete(p.port)
+      this.log('stopped sharing port ' + p.port + ' through Remote access (Remote access went off or its address changed)')
+      this.emit('change')
+    }
+  }
+
   guardFor(s) {
-    const stop = (why) => () => { if (this.shared.get(s.port) === s) this.stop(s.port, why).catch(() => {}) }
+    const stop = (why) => () => { if (this.shared.get(s.port) === s || this.piped.get(s.port) === s) this.stop(s.port, why).catch(() => {}) }
     return () => {
       if (s.check && Date.now() - s.check.at < this.guardMs) return s.check.p
       const p = (async () => {
@@ -430,10 +507,21 @@ class Sharing extends EventEmitter {
     }
     this.log('sharing port ' + port + ' with the phone')
     this.emit('change')
-    return this.info(s)
+    return this.get(port)
   }
 
-  async stop(port, why) {
+  async stop(port, why, which) {
+    if (which !== 'tailnet') {
+      if (this.pipeBusy.has(port)) await this.pipeBusy.get(port).catch(() => {})
+      const p = this.piped.get(port)
+      if (p) {
+        this.piped.delete(port)
+        if (this.pipeNames) this.pipeNames.remove(p.name)
+        this.log('stopped sharing port ' + port + ' through Remote access' + (why ? ' (' + why + ')' : ''))
+        this.emit('change')
+      }
+      if (which === 'pipe') return
+    }
     if (this.busy.has(port)) await this.busy.get(port).catch(() => {})
     const s = this.shared.get(port)
     if (!s) return
@@ -453,15 +541,25 @@ class Sharing extends EventEmitter {
     if (this.left.size && !this.closing) this.retryLeft().catch(() => {})
   }
 
+  async pipeOver(limit) {
+    const all = [...this.piped.values()].sort((x, y) => x.last - y.last)
+    for (const p of all.slice(0, Math.max(0, all.length - Math.max(0, limit | 0)))) {
+      if (this.piped.get(p.port) === p) await this.stop(p.port, limit > 0 ? 'the relay now takes fewer pages' : 'the relay can\'t take pages now', 'pipe')
+    }
+  }
+
   async sweep() {
-    for (const s of [...this.shared.values()]) if (this.now() - s.last > this.idleMs) await this.stop(s.port, 'unused for 2 hours')
+    const idle = new Set()
+    for (const p of [...this.piped.values()]) if (this.now() - p.last > this.idleMs) { idle.add(p.port); await this.stop(p.port, 'unused for 2 hours', 'pipe') }
+    for (const s of [...this.shared.values()]) if (this.now() - s.last > this.idleMs) { idle.add(s.port); await this.stop(s.port, 'unused for 2 hours', 'tailnet') }
+    for (const port of idle) if (!this.shared.has(port) && !this.piped.has(port)) this.emit('ended', { port, why: 'idle' })
     if (![...this.shared.values()].some((s) => s.tailscale)) return
     let status
     try { status = await this.serveStatus() } catch { return }
     for (const s of [...this.shared.values()]) {
       if (s.tailscale && funnelOrForeground(status, s.port) === 'internet') {
         this.log('Tailscale Funnel was turned on for port ' + s.port + ': stopped sharing it at once')
-        await this.stop(s.port, 'Tailscale Funnel was turned on for it')
+        await this.stop(s.port, 'Tailscale Funnel was turned on for it', 'tailnet')
       }
     }
   }
@@ -469,8 +567,8 @@ class Sharing extends EventEmitter {
   async stopAll() {
     this.closing = true
     clearInterval(this.timer)
-    await Promise.all([...this.busy.values()].map((p) => p.catch(() => {})))
-    for (const port of [...this.shared.keys()]) await this.stop(port, 'the hub stopped')
+    await Promise.all([...this.busy.values(), ...this.pipeBusy.values()].map((p) => p.catch(() => {})))
+    for (const port of new Set([...this.shared.keys(), ...this.piped.keys()])) await this.stop(port, 'the hub stopped')
     if (this.left.size) await this.retryLeft().catch(() => {})
     clearTimeout(this.retryTimer)
     this.retryTimer = null
@@ -492,5 +590,5 @@ async function cleanupLeftovers(o) {
   } finally { sh.dispose() }
 }
 
-module.exports = { Sharing, makeProxy, headersFor, locationFor, withoutHubCookie, responseHeaders, filterHead, servedOn, funnelOrForeground,
-  inTailnet, tailscaleRunner, cleanupLeftovers, IDLE_MS, NEVER_TOUCH }
+module.exports = { Sharing, makeProxy, headersFor, locationFor, withoutHubCookie, responseHeaders, filterHead, hostOnlyCookie, servedOn, funnelOrForeground,
+  inTailnet, tailscaleRunner, cleanupLeftovers, IDLE_MS, NEVER_TOUCH, MAX_PIPE }

@@ -3,6 +3,7 @@ const path = require('path')
 const copy = require('./copy')
 const hub = require('./hub')
 const { withLock } = require('./lock')
+const { MAC_AGENT } = require('./places')
 
 function compareVersions(a, b) {
   const pa = String(a || '0').split(/[.-]/).map((x) => Number(x) || 0)
@@ -155,15 +156,17 @@ function createLife(p, o) {
     return { ok: r.code === 0, code: r.code, out: r.out, json: j.last, lines: j.all }
   }
 
+  const mac = (p.platform || process.platform) === 'darwin'
   const accessFile = () => path.join(p.data, 'pipe', 'config.json')
   const accessSetUp = () => fs.existsSync(accessFile())
   const accessOn = () => { try { return JSON.parse(fs.readFileSync(accessFile(), 'utf8')).enabled === true } catch { return false } }
   const startupLeft = async (use) => {
     const left = []
-    if (p.env.APPDATA) {
-      const own = path.join(p.env.APPDATA, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup', 'Awaydesk.lnk')
-      if (fs.existsSync(own)) left.push(own)
-    }
+    let own = null
+    if ((p.platform || process.platform) === 'win32') {
+      if (p.env.APPDATA) own = path.join(p.env.APPDATA, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup', 'Awaydesk.lnk')
+    } else if (mac) own = path.join(p.home, 'Library', 'LaunchAgents', MAC_AGENT)
+    if (own && fs.existsSync(own)) left.push(own)
     const c = await runOf(use, 'autostart.js', ['status', '--json'], 30000)
     const files = c.ok && c.json && c.json.signIn && Array.isArray(c.json.signIn.files) ? c.json.signIn.files : null
     if (!files) return left.length ? left : ['?']
@@ -213,7 +216,8 @@ function createLife(p, o) {
         const c = await hub.signInOff(p, use)
         const left = await startupLeft(use)
         if (c.code === 0 && !left.length) return { state: 'done' }
-        return { state: 'failed', text: left.length ? 'Start with Windows is still on: its entry could not be taken out of the Startup folder.' : String(c.out).trim() || 'Start with Windows could not be turned off.' }
+        return { state: 'failed', text: left.length ? (mac ? 'Awaydesk still starts when you log in: its entry could not be taken out of ~/Library/LaunchAgents.' : 'Start with Windows is still on: its entry could not be taken out of the Startup folder.')
+          : String(c.out).trim() || (mac ? 'Awaydesk could not be stopped from starting when you log in.' : 'Start with Windows could not be turned off.') }
       })
       await step('devices', async () => {
         const pr = await hub.probe(p)
@@ -313,7 +317,7 @@ function createLife(p, o) {
       if (!wantWindows) tell({ step: 'windows', state: 'skipped' })
       else {
         const si = await hub.signInOn(p, use)
-        if (si.code !== 0) return fail('windows', String(si.out).trim() || 'Start with Windows could not be turned on.')
+        if (si.code !== 0) return fail('windows', String(si.out).trim() || (mac ? 'Awaydesk could not be set to start when you log in.' : 'Start with Windows could not be turned on.'))
         done.push('windows')
         tell({ step: 'windows', state: 'done' })
       }

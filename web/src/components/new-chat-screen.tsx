@@ -27,7 +27,7 @@ import {
 import { confirmations } from "@/core/confirmations"
 import { folderName, labelOf, MODELS, PERMISSION_MODES } from "@/core/format"
 import { draftKey } from "@/core/drafts"
-import { hub } from "@/core/hub"
+import { DRAFT_KEPT, hub } from "@/core/hub"
 import { navigation } from "@/core/navigation"
 import { lastChoices, recentFolders, rememberChoices } from "@/core/preferences"
 import { attachmentsLabel } from "@/core/uploads"
@@ -49,6 +49,7 @@ export function NewChatScreen() {
   const picker = useFilePicker(draft.addFiles)
   const ready =
     (!!draft.text.trim() || draft.ids.length > 0) && !draft.uploading
+  const connected = useHub((s) => s.connected)
 
   const folder = cwd.trim() || defaultCwd
   const others = accounts.others.filter((a) => a.name !== accounts.live?.name)
@@ -85,14 +86,20 @@ export function NewChatScreen() {
     )
     if (!ok) return
     rememberChoices({ cwd: cwd.trim(), account, model, mode })
-    hub.start({
-      text: draft.text.trim(),
-      attachments: draft.ids,
-      cwd: cwd.trim(),
-      model,
-      mode,
-      account,
-    })
+    if (
+      !hub.start(
+        {
+          text: draft.text.trim(),
+          attachments: draft.ids,
+          cwd: cwd.trim(),
+          model,
+          mode,
+          account,
+        },
+        draft.snapshot()
+      )
+    )
+      return
     draft.clear()
   }
 
@@ -251,7 +258,16 @@ export function NewChatScreen() {
                 phone.
               </FieldDescription>
             </Field>
-            <Button type="submit" size="lg" disabled={!ready}>
+            {!connected && ready && (
+              <p
+                role="status"
+                data-testid="draft-kept"
+                className="text-xs text-amber-700 dark:text-amber-400"
+              >
+                {DRAFT_KEPT}
+              </p>
+            )}
+            <Button type="submit" size="lg" disabled={!ready || !connected}>
               Start
             </Button>
           </FieldGroup>

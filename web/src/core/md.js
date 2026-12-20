@@ -145,7 +145,7 @@ function inline(s) {
   let i = 0
   while (i < s.length) {
     const c = s[i]
-    if (s[i + 1] === ':' && /[A-Za-z]/.test(c)) {
+    if ((s[i + 1] === ':' && /[A-Za-z]/.test(c)) || (c === '/' && /[A-Za-z]/.test(s[i + 1] || '')) || (c === '~' && s[i + 1] === '/')) {
       const p = pathAt(s, i)
       if (p) { flush(); out.push({ t: 'file', path: p.path, line: p.line, col: p.col, c: [{ t: 'text', v: s.slice(i, p.end) }] }); i = p.end; continue }
     }

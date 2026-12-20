@@ -20,7 +20,10 @@ import type {
   WaitingChat,
 } from "./types"
 import { createMissed } from "./missed"
+import { listedNow } from "./chats"
+import { signInCopy, type SignInCopy } from "./sign-in-copy"
 import { pairingWords } from "./confirmations"
+import { ALL_ON, featuresFrom, type Features } from "./features"
 import type { PairTicket, Via } from "./pairing"
 import { parsePipe, type PipeState } from "./phone-access"
 import { appsApi, sharedFrom, type SharedApp } from "./apps"
@@ -60,6 +63,7 @@ export type OpenChat = {
 
 export type HubState = {
   connected: boolean
+  reachLost: boolean
   ready: boolean
   pcName: string | null
   sessions: Session[]
@@ -89,6 +93,7 @@ export type HubState = {
   pcTimeZone: string | null
   pinWaits: PinWait[]
   pinNotes: Record<string, PinNote>
+  features: Features
 }
 
 export type ScheduleReply =
@@ -100,8 +105,12 @@ export type Notice =
   | { type: "pushTested"; ok: boolean }
   | { type: "deviceAdded"; name: string }
   | { type: "info"; title: string; text: string }
+  | { type: "signInRestored" }
   | { type: "scheduled"; at: number }
   | { type: "accountDone"; ok: boolean; text: string }
+  | { type: "offline" }
+  | { type: "notConfirmed" }
+  | { type: "sharingEnded"; port: number; why: string }
   | ({ type: "pinResult" } & Omit<PinNote, "at">)
   | {
       type: "signinDone"
@@ -121,15 +130,25 @@ export type NewChat = {
 }
 
 const RECONNECT_MS = 2000
+const FAILS_BEFORE_ASKING = 5
 const RESULTS_KEPT = 60
 const RESULT_WAIT_MS = 20000
 const MAX_MESSAGE_BYTES = 2 * 1024 * 1024
 const MAX_TEXT_SENT = 200 * 1024 + 1
+export const OFFLINE_TITLE = "Not connected to your PC"
+export const OFFLINE_TEXT = "That wasn't sent. Try again once it's back."
+export const DRAFT_KEPT = "Not connected to your PC. Your message is still here."
+export const NOT_CONFIRMED_TEXT =
+  "Your PC didn't confirm what you just sent, so it's back on screen. Check the chat before you send it again."
+const ACK_WAIT_MS = 6000
+
+export const TOO_BIG_TO_SEND = "That was too big to send to the PC, so it wasn't sent. Make it shorter and try again."
 
 export const agentKey = (chatId: string, ref: string) => `a:${chatId}/${ref}`
 
 const initialState: HubState = {
   connected: false,
+  reachLost: false,
   ready: false,
   pcName: null,
   sessions: [],
@@ -170,6 +189,7 @@ const initialState: HubState = {
   pcTimeZone: null,
   pinWaits: [],
   pinNotes: {},
+  features: ALL_ON,
 }
 
 export class Hub {
@@ -179,11 +199,11 @@ export class Hub {
   private ws: WebSocket | null = null
   private pendingDelta = ""
   private deltaFrame = 0
-  private pairCodeTimer: ReturnType<typeof setTimeout> | undefined
   private reopen: (() => void) | null = null
   private origin: () => string | null = () => null
   private starts: { from: string | null; at: number }[] = []
   private reasked: string | null = null
+  private claudeIds = new Map<string, string>()
   private results = new Map<string, FullResult>()
   private inputs = new Map<string, Promise<FullInput>>()
   private inputAsks = new Map<string, (r: FullInput) => void>()
@@ -221,18 +241,42 @@ export class Hub {
     return () => void this.noticeListeners.delete(listener)
   }
 
+  movedTo(id: string): string | null {
+    return listedNow(this.state.sessions, id, this.claudeIds.get(id))
+  }
+
+  private noteClaudeIds(list: Session[] | undefined) {
+    if (!Array.isArray(list)) return
+    for (const s of list) if (s.claudeId) this.claudeIds.set(s.id, s.claudeId)
+    while (this.claudeIds.size > 500)
+      this.claudeIds.delete(this.claudeIds.keys().next().value as string)
+  }
+
+  private copy: SignInCopy
+  constructor(copy: SignInCopy = signInCopy) {
+    this.copy = copy
+  }
+
+  private failedTries = 0
+
   connect() {
     const scheme = location.protocol === "https:" ? "wss://" : "ws://"
-    const ws = new WebSocket(scheme + location.host + "/ws")
+    const protocols = this.copy.protocols()
+    const url = scheme + location.host + "/ws"
+    const ws = protocols ? new WebSocket(url, protocols) : new WebSocket(url)
     this.ws = ws
+    let opened = false
     ws.onopen = () => {
+      opened = true
+      this.failedTries = 0
       this.set({ connected: true })
       this.sendVisible()
       if (this.state.chat) this.reopen?.()
     }
     ws.onclose = () => {
-      this.set({ connected: false })
-      setTimeout(() => this.connect(), RECONNECT_MS)
+      if (this.ws !== ws) return
+      if (!opened && ++this.failedTries % FAILS_BEFORE_ASKING === 0) this.checkSignIn()
+      this.closed()
     }
     ws.onmessage = (e) => {
       try {
@@ -240,6 +284,25 @@ export class Hub {
       } catch {
       }
     }
+  }
+
+  private closed() {
+    this.acks = false
+    this.set({ connected: false, reachLost: true, accountBusy: null })
+    this.lostUnconfirmed()
+    setTimeout(() => this.connect(), RECONNECT_MS)
+  }
+
+  private giveUp() {
+    const ws = this.ws
+    if (!ws) return
+    this.ws = null
+    ws.onopen = ws.onclose = ws.onmessage = null
+    try {
+      ws.close()
+    } catch {
+    }
+    this.closed()
   }
 
   loadEarlier() {
@@ -311,8 +374,10 @@ export class Hub {
     this.set({ chat: null })
   }
 
-  start(chat: NewChat) {
-    if (this.send({ type: "start", ...chat })) this.startAsked()
+  start(chat: NewChat, lost?: () => void): boolean {
+    if (!this.act({ type: "start", ...chat }, false, lost)) return false
+    this.startAsked()
+    return true
   }
 
   setOrigin(origin: () => string | null) {
@@ -325,13 +390,22 @@ export class Hub {
     this.starts.push({ from: this.origin(), at: now })
   }
 
-  message(session: Session, text: string, attachments: string[] = []) {
-    this.send({
-      type: session.readonly ? "say" : "send",
-      id: session.id,
-      text,
-      attachments,
-    })
+  message(
+    session: Session,
+    text: string,
+    attachments: string[] = [],
+    lost?: () => void
+  ): boolean {
+    return this.act(
+      {
+        type: session.readonly ? "say" : "send",
+        id: session.id,
+        text,
+        attachments,
+      },
+      true,
+      lost
+    )
   }
 
   schedule(
@@ -360,6 +434,8 @@ export class Hub {
     make: (req: string) => Record<string, unknown>
   ): Promise<ScheduleReply> {
     const req = Math.random().toString(36).slice(2, 12)
+    if (this.ws?.readyState !== WebSocket.OPEN)
+      return Promise.resolve({ ok: false, text: DRAFT_KEPT })
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
         this.asked.delete(req)
@@ -386,43 +462,71 @@ export class Hub {
     return true
   }
 
-  cancelSchedule(id: string) {
-    this.send({ type: "scheduleCancel", id })
+  cancelSchedule(id: string): boolean {
+    return this.act({ type: "scheduleCancel", id })
   }
 
-  continueHere(id: string, text: string, attachments: string[] = []) {
-    if (this.send({ type: "continue", id, text, attachments }))
-      this.startAsked()
+  continueHere(
+    id: string,
+    text: string,
+    attachments: string[] = [],
+    lost?: () => void
+  ): boolean {
+    const typed = !!text.trim() || attachments.length > 0
+    if (!this.act({ type: "continue", id, text, attachments }, typed, lost))
+      return false
+    this.startAsked()
+    return true
   }
 
-  resume(id: string, text: string, attachments: string[] = []) {
-    if (this.send({ type: "resume", id, text, attachments })) this.startAsked()
+  resume(
+    id: string,
+    text: string,
+    attachments: string[] = [],
+    lost?: () => void
+  ): boolean {
+    const typed = !!text.trim() || attachments.length > 0
+    if (!this.act({ type: "resume", id, text, attachments }, typed, lost))
+      return false
+    this.startAsked()
+    return true
   }
 
-  stop(id: string) {
-    this.send({ type: "stop", id })
+  stop(id: string): boolean {
+    return this.act({ type: "stop", id })
   }
 
-  answer(id: string, reqId: string, allow: boolean) {
-    this.send({ type: "answer", id, reqId, allow })
+  answer(
+    id: string,
+    reqId: string,
+    allow: boolean,
+    lost?: () => void
+  ): boolean {
+    return this.act({ type: "answer", id, reqId, allow }, false, lost)
   }
 
   answerQuestions(
     id: string,
     reqId: string,
     answers: Answers,
-    notes: Record<string, string>
-  ) {
-    this.send({ type: "answerForm", id, reqId, answers, notes })
+    notes: Record<string, string>,
+    lost?: () => void
+  ): boolean {
+    return this.act(
+      { type: "answerForm", id, reqId, answers, notes },
+      false,
+      lost
+    )
   }
 
-  setAway(on: boolean) {
+  setAway(on: boolean): boolean {
+    if (!this.act({ type: "away", on })) return false
     this.set({ away: on })
-    this.send({ type: "away", on })
+    return true
   }
 
-  newPairCode() {
-    this.send({ type: "pairCode" })
+  newPairCode(): boolean {
+    return this.act({ type: "pairCode" })
   }
 
   requestPairTicket(): Promise<PairTicket> {
@@ -445,64 +549,72 @@ export class Hub {
     const key = this.state.push.key
     if (!key) throw new Error("The hub hasn't said how to subscribe yet.")
     const subscription = await subscribe(key)
-    this.send({ type: "pushOn", subscription, prefs })
+    if (!this.act({ type: "pushOn", subscription, prefs }, true))
+      throw new Error(OFFLINE_TITLE + ". " + OFFLINE_TEXT)
   }
 
   async disablePush() {
-    this.send({ type: "pushOff" })
+    if (!this.act({ type: "pushOff" }, true))
+      throw new Error(OFFLINE_TITLE + ". " + OFFLINE_TEXT)
     await unsubscribe().catch(() => {})
   }
 
-  setPushPrefs(prefs: PushPrefs) {
+  setPushPrefs(prefs: PushPrefs): boolean {
+    if (!this.act({ type: "pushPrefs", prefs })) return false
     this.set({ push: { ...this.state.push, prefs } })
-    this.send({ type: "pushPrefs", prefs })
+    return true
   }
 
-  testPush() {
-    this.send({ type: "pushTest" })
+  testPush(): boolean {
+    return this.act({ type: "pushTest" })
   }
 
-  switchAccount(name: string) {
+  switchAccount(name: string): boolean {
+    if (!this.act({ type: "switchAccount", name })) return false
     this.set({ accountBusy: name })
-    this.send({ type: "switchAccount", name })
+    return true
   }
 
-  startSession(name: string) {
+  startSession(name: string): boolean {
+    if (!this.act({ type: "startSession", name })) return false
     this.set({ accountBusy: name })
-    this.send({ type: "startSession", name })
+    return true
   }
 
-  setAccountSetting(name: string, setting: AccountSetting) {
+  setAccountSetting(name: string, setting: AccountSetting): boolean {
+    if (!this.act({ type: "accountSetting", name, ...setting })) return false
     this.set({ accountBusy: name })
-    this.send({ type: "accountSetting", name, ...setting })
+    return true
   }
 
   setAutoContinue(
     settings: Partial<Pick<AutoContinue, "mode" | "pick" | "early">>
-  ) {
+  ): boolean {
+    if (!this.act({ type: "autoContinue", settings })) return false
     this.set({ accountBusy: "*" })
-    this.send({ type: "autoContinue", settings })
+    return true
   }
 
-  stopWaiting(id: string) {
-    this.send({ type: "stopWaiting", id })
+  stopWaiting(id: string): boolean {
+    return this.act({ type: "stopWaiting", id })
   }
 
-  updateUsage() {
+  updateUsage(): boolean {
+    if (!this.act({ type: "updateUsage" })) return false
     this.set({ accountBusy: "*" })
-    this.send({ type: "updateUsage" })
+    return true
   }
 
-  signIn(name: string, kind: SignInKind) {
-    this.send({ type: "signIn", name, kind })
+  signIn(name: string, kind: SignInKind): boolean {
+    return this.act({ type: "signIn", name, kind })
   }
 
-  sendSignInCode(code: string) {
-    this.send({ type: "signInCode", code })
+  sendSignInCode(code: string): boolean {
+    return this.act({ type: "signInCode", code })
   }
 
-  cancelSignIn() {
-    this.send({ type: "signInCancel" })
+  cancelSignIn(): boolean {
+    return this.act({ type: "signInCancel" })
   }
 
   async refreshRuns() {
@@ -606,12 +718,12 @@ export class Hub {
     )
   }
 
-  pinChat(chatId: string, account: string) {
-    this.send({ type: "pinChat", chatId, account })
+  pinChat(chatId: string, account: string): boolean {
+    return this.act({ type: "pinChat", chatId, account })
   }
 
-  unpinChat(chatId: string) {
-    this.send({ type: "unpinChat", chatId })
+  unpinChat(chatId: string): boolean {
+    return this.act({ type: "unpinChat", chatId })
   }
 
   dismissPinNote(chatId: string) {
@@ -620,18 +732,77 @@ export class Hub {
     this.set({ pinNotes: rest })
   }
 
-  removeDevice(id: string) {
-    this.send({ type: "removeDevice", id })
+  removeDevice(id: string): boolean {
+    return this.act({ type: "removeDevice", id })
   }
 
   reportVisibility() {
     this.sendVisible()
   }
 
+  private signInHello(me: unknown, cookie: unknown) {
+    if (this.copy.wants(me)) this.send({ type: "signInKey" })
+    if (cookie === true) this.copy.confirmed()
+    else if (cookie === false && this.copy.read()?.device === me) this.putCookieBack()
+    if (this.copy.takeNotice()) this.notify({ type: "signInRestored" })
+  }
+
+  private putCookieBack() {
+    this.copy.ensureCookie().then((r) => {
+      if (r === "unknown") location.reload()
+      else if (this.copy.takeNotice()) this.notify({ type: "signInRestored" })
+    })
+  }
+
+  private checkSignIn() {
+    if (!this.copy.read()) return
+    this.copy.ensureCookie().then((r) => {
+      if (r === "unknown") location.reload()
+    })
+  }
+
   private sendVisible() {
     const visible = document.visibilityState === "visible"
     this.send({ type: "visible", on: visible })
     if (visible) clearShown().catch(() => {})
+  }
+
+  private act(
+    message: Record<string, unknown>,
+    quiet = false,
+    lost?: () => void
+  ): boolean {
+    if (this.ws?.readyState !== WebSocket.OPEN) {
+      if (!quiet) this.notify({ type: "offline" })
+      return false
+    }
+    if (!lost || !this.acks) return this.send(message)
+    const ack = Math.random().toString(36).slice(2, 12)
+    if (!this.send({ ...message, ack })) return false
+    const bytes = typeof message.text === "string" ? message.text.length : 0
+    const timer = setTimeout(() => this.giveUp(), ACK_WAIT_MS + bytes / 20)
+    this.unconfirmed.set(ack, { lost, timer })
+    return true
+  }
+
+  private acks = false
+  private unconfirmed = new Map<
+    string,
+    { lost: () => void; timer: ReturnType<typeof setTimeout> }
+  >()
+
+  private lostUnconfirmed() {
+    if (!this.unconfirmed.size) return
+    const lost = [...this.unconfirmed.values()]
+    this.unconfirmed.clear()
+    for (const u of lost) {
+      clearTimeout(u.timer)
+      try {
+        u.lost()
+      } catch {
+      }
+    }
+    this.notify({ type: "notConfirmed" })
   }
 
   private send(message: Record<string, unknown>): boolean {
@@ -642,8 +813,10 @@ export class Hub {
         ? { ...message, text: text.slice(0, MAX_TEXT_SENT) }
         : message
     )
-    if (json.length * 3 > MAX_MESSAGE_BYTES && new TextEncoder().encode(json).length > MAX_MESSAGE_BYTES)
+    if (json.length * 3 > MAX_MESSAGE_BYTES && new TextEncoder().encode(json).length > MAX_MESSAGE_BYTES) {
+      this.notify({ type: "error", text: TOO_BIG_TO_SEND })
       return false
+    }
     this.ws.send(json)
     return true
   }
@@ -693,8 +866,18 @@ export class Hub {
       return
     }
     switch (m.type) {
+      case "ack": {
+        const u = typeof m.ack === "string" ? this.unconfirmed.get(m.ack) : undefined
+        if (u) {
+          clearTimeout(u.timer)
+          this.unconfirmed.delete(m.ack)
+        }
+        break
+      }
       case "hello":
         setPcNames(m.pcName)
+        this.noteClaudeIds(m.sessions)
+        this.acks = m.acks === true
         this.set({
           ready: true,
           pcName: typeof m.pcName?.host === "string" ? m.pcName.host : null,
@@ -718,8 +901,13 @@ export class Hub {
           schedules: m.schedules ?? [],
           pcTimeZone: typeof m.timeZone === "string" ? m.timeZone : null,
           pinWaits: m.pinning ?? [],
+          features: featuresFrom(m.features),
         })
         this.loadPrompts().catch(() => {})
+        this.signInHello(m.me, m.signInCookie)
+        break
+      case "signInKey":
+        if (m.ok === true && m.device === this.state.me) this.copy.keep(m.device, m.key)
         break
       case "chatMeta":
         if (m.meta && typeof m.meta === "object") this.set({ chatMeta: m.meta })
@@ -783,6 +971,7 @@ export class Hub {
         break
       }
       case "sessions": {
+        this.noteClaudeIds(m.sessions)
         const before = this.state.sessions
         this.set({ sessions: m.sessions })
         const chat = this.state.chat
@@ -858,6 +1047,10 @@ export class Hub {
       case "sharing":
         this.set({ sharing: sharedFrom(m.apps) })
         break
+      case "sharingEnded":
+        if (Number.isInteger(m.port))
+          this.notify({ type: "sharingEnded", port: m.port, why: String(m.why ?? "") })
+        break
       case "signinDone":
         this.notify({
           type: "signinDone",
@@ -888,6 +1081,14 @@ export class Hub {
       case "pairCode":
         this.showPairCode({ code: m.code, expiresAt: m.expiresAt })
         break
+      case "pairCodeEnded":
+        if (
+          this.state.pairCode &&
+          this.state.pairCode.expiresAt === m.expiresAt &&
+          (m.why === "used" || m.why === "tooMany")
+        )
+          this.set({ pairCode: { ...this.state.pairCode, stopped: m.why } })
+        break
       case "started":
         this.notify({
           type: "started",
@@ -896,6 +1097,7 @@ export class Hub {
         })
         break
       case "signedOut":
+        this.copy.forget()
         location.reload()
         break
       case "error":
@@ -943,12 +1145,7 @@ export class Hub {
   }
 
   private showPairCode(pairCode: PairCode) {
-    clearTimeout(this.pairCodeTimer)
     this.set({ pairCode })
-    this.pairCodeTimer = setTimeout(
-      () => this.set({ pairCode: null }),
-      Math.max(0, pairCode.expiresAt - Date.now())
-    )
   }
 
   private addEvent(id: string, event: ChatEvent) {

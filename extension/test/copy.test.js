@@ -2,24 +2,25 @@ const w = require('./world')
 const fs = require('fs')
 const path = require('path')
 const copy = require('../lib/copy')
-const { places, inside } = require('../lib/places')
+const { places, inside, nodeParts } = require('../lib/places')
+const NODE = nodeParts().join('/')
 const { check } = w
 
 async function main() {
   console.log('-- where things live --')
   const p = places({ version: '0.1.0', extensionPath: w.BUNDLE })
   check('the copies live in %LOCALAPPDATA%\\Awaydesk, one folder per version', p.root === w.ROOT && p.copy('0.1.0') === path.join(w.ROOT, '0.1.0') &&
-    p.nodeOf('0.1.0') === path.join(w.ROOT, '0.1.0', 'node', 'node.exe') && p.hubOf('0.1.0') === path.join(w.ROOT, '0.1.0', 'hub'))
+    p.nodeOf('0.1.0') === path.join(w.ROOT, '0.1.0', ...NODE.split('/')) && p.hubOf('0.1.0') === path.join(w.ROOT, '0.1.0', 'hub'))
   check('the data folder is CLAUDE_HUB_HOME, else ~/.claude-hub; the ports as the Hub reads them', p.data === w.DATA && p.port === w.PORT && p.proxyPort === w.PROXY &&
-    places({ env: {}, home: 'C:\\Users\\x' }).data === 'C:\\Users\\x\\.claude-hub' && places({ env: {}, home: 'C:\\Users\\x' }).port === 7311 &&
-    places({ env: {}, home: 'C:\\Users\\x' }).proxyPort === 7312 && places({ env: {}, home: 'C:\\Users\\x' }).root === 'C:\\Users\\x\\AppData\\Local\\Awaydesk')
+    places({ env: {}, home: 'C:\\Users\\x' }).data === path.join('C:\\Users\\x', '.claude-hub') && places({ env: {}, home: 'C:\\Users\\x' }).port === 7311 &&
+    places({ env: {}, home: 'C:\\Users\\x' }).proxyPort === 7312 && places({ env: {}, home: 'C:\\Users\\x', platform: 'win32' }).root === path.join('C:\\Users\\x', 'AppData', 'Local', 'Awaydesk'))
   check('inside: any case and slash, not a folder that only starts the same', inside('c:/users/X/appdata/local/awaydesk/0.1.0/hub', 'C:\\Users\\x\\AppData\\Local\\Awaydesk') &&
     !inside('C:\\Users\\x\\AppData\\Local\\Awaydesk2\\hub', 'C:\\Users\\x\\AppData\\Local\\Awaydesk') && !inside('C:\\Users\\x\\AppData\\Local\\Awaydesk', 'C:\\Users\\x\\AppData\\Local\\Awaydesk'))
 
   console.log('-- the list of files --')
   const m = copy.readManifest(p.bundle.manifest)
   const rels = Object.keys(m.files)
-  check('the bundle\'s list holds the Hub and node.exe, each with size and SHA-256', rels.includes('node/node.exe') && rels.includes('hub/src/launch.js') && rels.includes('hub/src/remove.js') &&
+  check('the bundle\'s list holds the Hub and node.exe, each with size and SHA-256', rels.includes(NODE) && rels.includes('hub/src/launch.js') && rels.includes('hub/src/remove.js') &&
     rels.every((r) => Number.isInteger(m.files[r].size) && /^[a-f0-9]{64}$/.test(m.files[r].sha256)))
   check('and nothing outside hub/ and node/', rels.every((r) => r.startsWith('hub/') || r.startsWith('node/')))
   const small = fs.mkdtempSync(path.join(w.WORLD, 'm-'))
@@ -54,14 +55,24 @@ async function main() {
   const r3 = await copy.install({ from: w.BUNDLE, to, manifest: m })
   check('and the damaged copy is refused and copied again', r3.copied && r3.repaired && r3.bad.includes('hub/src/launch.js') && (await copy.checkCopy(to, m)).ok &&
     fs.readFileSync(victim).equals(text))
-  fs.rmSync(path.join(to, 'node', 'node.exe'))
+  fs.rmSync(path.join(to, ...NODE.split('/')))
   const c2 = await copy.checkCopy(to, m)
-  check('a missing file is found', !c2.ok && c2.bad.includes('node/node.exe'))
+  check('a missing file is found', !c2.ok && c2.bad.includes(NODE))
   fs.writeFileSync(path.join(to, 'hub', 'package.json'), 'cut')
   const c3 = await copy.checkCopy(to, m)
   check('a file cut short is found by its size', !c3.ok && c3.bad.includes('hub/package.json'))
   const r4 = await copy.install({ from: w.BUNDLE, to, manifest: m })
   check('and copied again', r4.copied && r4.repaired && (await copy.checkCopy(to, m)).ok)
+
+  fs.writeFileSync(path.join(to, 'hub', '.DS_Store'), 'finder')
+  fs.writeFileSync(path.join(to, 'hub', 'src', '._launch.js'), 'appledouble')
+  const r5 = await copy.install({ from: w.BUNDLE, to, manifest: m })
+  check('Finder\'s .DS_Store and ._ files: the copy is whole, not copied again', (await copy.checkCopy(to, m)).ok && !r5.copied && !r5.repaired, JSON.stringify(r5))
+  fs.writeFileSync(path.join(to, 'hub', 'src', 'door'), 'x')
+  const c4 = await copy.checkCopy(to, m)
+  check('any other file not on the list still makes it bad', !c4.ok && JSON.stringify(c4.bad) === JSON.stringify(['hub/src/door']), JSON.stringify(c4.bad))
+  const r6 = await copy.install({ from: w.BUNDLE, to, manifest: m })
+  check('and it is copied again', r6.copied && r6.repaired && (await copy.checkCopy(to, m)).ok)
 
   const badBundle = fs.mkdtempSync(path.join(w.WORLD, 'bad bundle-'))
   fs.mkdirSync(path.join(badBundle, 'hub', 'src'), { recursive: true })

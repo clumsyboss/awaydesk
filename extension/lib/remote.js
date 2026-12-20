@@ -74,8 +74,10 @@ function problemOf(phone, now) {
     if (said) return { kind: 'service', text: said }
   }
   if (!phone.on && said && phone.setUp) return { kind: 'service', text: said }
-  const note = text(phone.warning) || text(phone.addressNotChanged) || text(phone.notice)
-  return note ? { kind: 'service', text: note } : null
+  const note = text(phone.warning) || text(phone.addressNotChanged)
+  if (note) return { kind: 'service', text: note }
+  const passing = text(phone.notice)
+  return passing ? { kind: 'service', text: passing, passing: true } : null
 }
 
 function createRemote(o) {
@@ -87,6 +89,7 @@ function createRemote(o) {
   const slowSetupMs = o.slowSetupMs || SLOW_SETUP_MS
   const watchMs = o.watchMs || WATCH_MS
   const pushWaitMs = o.pushWaitMs || PUSH_WAIT_MS
+  const system = () => (['windows', 'mac'].includes(o.platform) ? o.platform : 'other')
   const focused = o.focused || (() => true)
   const store = o.store || { get: () => undefined, update: async () => {} }
   const text0 = o.firstTime || firstTimeText
@@ -194,7 +197,7 @@ function createRemote(o) {
 
   function state() {
     const ft = text0()
-    const base = { platform: o.platform === 'windows' ? 'windows' : 'other', stage: 'new', seen: seen(), firstTime: ft, setup: null, disable: null, disabled: null, problem: null, access: false, devices: [], pairing: null, notice: null }
+    const base = { platform: system(), stage: 'new', seen: seen(), firstTime: ft, setup: null, disable: null, disabled: null, problem: null, access: false, devices: [], pairing: null, notice: null }
     if (!eng) return base
     const rec = eng.record()
     const stage = stageNow(rec)
@@ -460,7 +463,7 @@ function createRemote(o) {
       return ok()
     }
     if (action === 'dismiss') { notice = null; failure = null; await changed(); return ok() }
-    if (!eng) return no('Remote access is for Windows only for now.')
+    if (!eng) return no('Remote access is for Windows and macOS only for now.')
     const rec = eng.record()
     const stage = stageNow(rec)
     const other = elsewhere()
@@ -518,7 +521,7 @@ function createRemote(o) {
     return short(async () => { pairing = null; notice = null; const r = await eng.pipe('reset'); await eng.pipe('cancel'); if (r && r.json && r.json.ok) { known.devices = []; known.ids = new Set() } return r && r.json && r.json.ok ? null : (r && r.json && text(r.json.error)) || WORDS.noAnswer })
   }
 
-  const hello = () => contract.hello(o.version, { platform: o.platform === 'windows' ? 'windows' : 'other' })
+  const hello = () => contract.hello(o.version, { platform: system() })
   const firstPoll = eng ? poll().catch((e) => log('remote: ' + e.message)) : Promise.resolve()
 
   async function answer(req0) {

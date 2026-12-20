@@ -2,7 +2,7 @@ const fs = require('fs')
 const os = require('os')
 const path = require('path')
 
-const EXTENSION_DIRS = ['.vscode/extensions', '.vscode-insiders/extensions']
+const EXTENSION_DIRS = ['.vscode/extensions', '.vscode-insiders/extensions', '.cursor/extensions', '.windsurf/extensions', '.vscode-oss/extensions']
 
 const NEEDS = {
   switchLib: ['switchAccount'],

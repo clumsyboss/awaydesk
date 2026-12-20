@@ -34,8 +34,8 @@ export function PermissionCard({
       ? confirmations.allow(event.title, event.detail)
       : confirmations.deny(event.title)
     if (!(await confirm(c))) return
-    setSent(true)
-    hub.answer(sessionId, event.reqId, allow)
+    if (hub.answer(sessionId, event.reqId, allow, () => setSent(false)))
+      setSent(true)
   }
 
   return (

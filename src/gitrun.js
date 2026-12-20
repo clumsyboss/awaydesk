@@ -39,7 +39,16 @@ const SAFE = ['--no-pager',
   '-c', 'status.submoduleSummary=false', '-c', 'diff.ignoreSubmodules=all', '-c', 'core.virtualFilesystem=',
   '-c', 'i18n.logOutputEncoding=UTF-8']
 
-function locateGit(env) {
+const MAC_GIT_MORE = ['/opt/homebrew/bin/git', '/usr/local/bin/git', '/usr/bin/git']
+const MAC_GIT_REAL = ['/Library/Developer/CommandLineTools/usr/bin/git', '/Applications/Xcode.app/Contents/Developer/usr/bin/git']
+function macGit(t, isFile) {
+  if (t !== '/usr/bin/git') return t
+  for (const r of MAC_GIT_REAL) if (isFile(r)) return r
+  return null
+}
+
+function locateGit(env, platform) {
+  const MAC = (platform || process.platform) === 'darwin'
   const e = env || process.env
   const pathVar = WIN ? (e.Path || e.PATH || '') : (e.PATH || '')
   const dirs = pathVar.split(path.delimiter).map((d) => d.trim().replace(/^"(.*)"$/, '$1')).filter((d) => d && path.isAbsolute(d))
@@ -51,10 +60,13 @@ function locateGit(env) {
       if (base) tries.push(path.join(base, 'Git', 'cmd', 'git.exe'))
     }
   }
+  if (MAC) for (const t of MAC_GIT_MORE) if (!tries.includes(t)) tries.push(t)
+  const isFile = (f) => { try { return fs.statSync(f).isFile() } catch { return false } }
   for (const t of tries) {
     let st
     try { st = fs.statSync(t) } catch { continue }
     if (!st.isFile()) continue
+    if (MAC) { const r = macGit(t, isFile); if (r) return r; continue }
     if (WIN && /[\\/](cmd|bin)[\\/]git\.exe$/i.test(t)) {
       for (const sub of ['mingw64', 'clangarm64', 'mingw32']) {
         const inner = path.join(path.dirname(path.dirname(t)), sub, 'bin', 'git.exe')
@@ -291,4 +303,4 @@ async function filteredPaths(run, paths, filters) {
 }
 const filterNote = (name) => (name === 'lfs' ? LFS_NOTE : FILTER_NOTE)
 
-module.exports = { GitFail, SAFE, locateGit, findGit, gitEnv, runGit, openRepo, dataHome, filteredPaths, filterNote, NO_GIT, NOT_REPO, CANT_READ, TOO_LONG, UNSAFE, HIDDEN, TOO_OLD }
+module.exports = { GitFail, SAFE, locateGit, macGit, MAC_GIT_REAL, findGit, gitEnv, runGit, openRepo, dataHome, filteredPaths, filterNote, NO_GIT, NOT_REPO, CANT_READ, TOO_LONG, UNSAFE, HIDDEN, TOO_OLD }

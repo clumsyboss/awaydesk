@@ -15,6 +15,9 @@ const UPDATE = 'Update the Switcher'
 const SHOW = 'Show Switcher'
 
 let platform = process.platform
+const SYSTEMS = ['win32', 'darwin']
+const systemName = () => (platform === 'win32' ? 'windows' : platform === 'darwin' ? 'mac' : 'other')
+const startingAt = () => (platform === 'darwin' ? 'starting when you log in to this Mac' : 'starting with Windows')
 let remoteMs = null
 let controller = null
 let ready = Promise.resolve()
@@ -36,7 +39,7 @@ function serial(fn) {
 }
 
 const SAY = {
-  notWindows: 'Awaydesk is for Windows only for now. On this computer it does nothing.',
+  notWindows: 'Awaydesk is for Windows and macOS only for now. On this computer it does nothing.',
   notSetUp: 'Awaydesk isn\'t set up on this PC yet.',
   setUpButton: 'Set up',
   started: 'The Awaydesk Hub is running.',
@@ -51,12 +54,12 @@ const SAY = {
   otherHub: (folder) => 'Another Hub is already running on this PC, from ' + folder + ', so Awaydesk has left it alone.',
   portTaken: (port) => 'Another program on this PC is using port ' + port + ', which the Awaydesk Hub needs, so Awaydesk can\'t start its Hub.',
   replaceTitle: 'Replace the other Hub with Awaydesk\'s?',
-  replaceDetail: (folder) => 'Awaydesk stops the Hub running from ' + folder + ', takes it out of starting with Windows, and runs its own Hub in its place. Your devices and settings stay.',
+  replaceDetail: (folder) => 'Awaydesk stops the Hub running from ' + folder + ', takes it out of ' + startingAt() + ', and runs its own Hub in its place. Your devices and settings stay.',
   replaced: 'Awaydesk replaced the other Hub. Its own Hub is running now.',
   replaceFailed: 'Awaydesk could not replace the other Hub.',
   nothingToRemove: 'Awaydesk isn\'t set up on this PC, so there is nothing to remove.',
   removeTitle: 'Remove Awaydesk from this PC?',
-  removeDetail: (data) => 'This stops the Hub, turns Remote access off, takes its hooks out of Claude Code\'s settings, stops it starting with Windows and deletes its copy. ' +
+  removeDetail: (data) => 'This stops the Hub, turns Remote access off, takes its hooks out of Claude Code\'s settings, stops it ' + startingAt() + ' and deletes its copy. ' +
     'Your devices and settings are in ' + data + ': delete them too, or keep them for a later setup?',
   removeAll: 'Remove everything',
   removeKeep: 'Remove, keep devices and settings',
@@ -81,7 +84,7 @@ function announce(what) {
 function failed(r, what) {
   if (r.step === 'copy') return vscode.window.showErrorMessage('Awaydesk could not ' + what + ': ' + r.text)
   if (r.step === 'hooks') return vscode.window.showErrorMessage('Awaydesk could not add its hooks to Claude Code\'s settings: ' + r.text)
-  if (r.step === 'sign-in') return vscode.window.showErrorMessage('Awaydesk could not turn on start with Windows: ' + r.text)
+  if (r.step === 'sign-in') return vscode.window.showErrorMessage((platform === 'darwin' ? 'Awaydesk could not set the Hub to start when you log in: ' : 'Awaydesk could not turn on start with Windows: ') + r.text)
   return vscode.window.showErrorMessage(SAY.didNotStart, 'Open log').then((b) => { if (b === 'Open log') return openLog() })
 }
 
@@ -109,6 +112,23 @@ let promptShown = false
 let lastPrompt = Promise.resolve()
 
 const switcherInstalled = () => !!(vscode.extensions && vscode.extensions.getExtension && vscode.extensions.getExtension(contract.EXTENSIONS.switcher))
+
+const MIN_SWITCHER_MAC = '1.7.0'
+
+function olderVersion(a, b) {
+  const parse = (v) => (/^(\d+)\.(\d+)\.(\d+)/.exec(String(v || '')) || []).slice(1).map(Number)
+  const x = parse(a)
+  const y = parse(b)
+  if (x.length !== 3 || y.length !== 3) return false
+  for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] < y[i]
+  return false
+}
+
+function switcherTooOldHere() {
+  if (platform !== 'darwin') return false
+  const e = vscode.extensions && vscode.extensions.getExtension && vscode.extensions.getExtension(contract.EXTENSIONS.switcher)
+  return !!(e && e.packageJSON && olderVersion(e.packageJSON.version, MIN_SWITCHER_MAC))
+}
 
 function setSwitcher(kind) {
   if (kind === switcherKind) return
@@ -149,6 +169,7 @@ function switcherGone(prompted) {
 }
 
 async function openPopup(reason) {
+  if (switcherTooOldHere()) { void switcherGone((reason || 'command') !== 'installed'); return { missing: true, kind: 'old' } }
   const r = await remote.openPopup(vscode, reason || 'command')
   if (r.missing) { r.kind = switcherInstalled() ? 'old' : 'off'; void switcherGone((reason || 'command') !== 'installed') }
   else {
@@ -249,7 +270,7 @@ async function showStatus() {
   const view = await look()
   out.appendLine('')
   out.appendLine('Awaydesk status, ' + new Date().toLocaleString() + ':')
-  for (const l of summary.lines(view)) out.appendLine('  ' + l)
+  for (const l of summary.lines(Object.assign({ platform }, view))) out.appendLine('  ' + l)
   out.show(true)
   return view
 }
@@ -286,7 +307,8 @@ let recordFolder = null
 async function look() {
   const record = life.record()
   const probe = await hub.probe(p)
-  return { setUp: !!(record && record.setUp), record, probe, port: p.port, data: p.data, version: p.version, switcher: switcherKind, hooksNote: controller ? controller.hooksNote() : null }
+  if (controller) { try { lastState = controller.state(); syncItem() } catch (e) { log('status bar: ' + e.message) } }
+  return { setUp: !!(record && record.setUp), record, probe, state: lastState, port: p.port, data: p.data, version: p.version, switcher: switcherKind, hooksNote: controller ? controller.hooksNote() : null }
 }
 
 function syncItem() {
@@ -327,17 +349,17 @@ function activate(context) {
   context.subscriptions.push(out)
   const ver = context.extension && context.extension.packageJSON ? context.extension.packageJSON.version : require('./package.json').version
   const toController = (req) => controller.answer(req)
-  const rem = { side: 'awaydesk', version: ver, fields: () => ({ platform: platform === 'win32' ? 'windows' : 'other' }), ops: { state: toController, watch: toController, act: toController } }
+  const rem = { side: 'awaydesk', version: ver, fields: () => ({ platform: systemName() }), ops: { state: toController, watch: toController, act: toController } }
   require('./lib/remote-access').register(vscode, context, rem)
   const makeController = (engine) => {
     controller = remote.createRemote(Object.assign({
-      engine, version: ver, platform: platform === 'win32' ? 'windows' : 'other', store: context.globalState, log,
+      engine, version: ver, platform: systemName(), store: context.globalState, log,
       push: async (state) => {
         lastState = state
         syncItem()
         try {
           await vscode.commands.executeCommand(contract.COMMANDS.switcher, contract.request('changed', { state }))
-          setSwitcher('fine')
+          setSwitcher(switcherTooOldHere() ? 'old' : 'fine')
         } catch (e) {
           if (contract.isNotFound(e)) setSwitcher(switcherInstalled() ? 'old' : 'off')
           throw e
@@ -353,7 +375,7 @@ function activate(context) {
     context.subscriptions.push({ dispose: () => controller.dispose() })
     if (engine && vscode.window.onDidChangeWindowState) context.subscriptions.push(vscode.window.onDidChangeWindowState((s) => { if (s.focused) controller.poke() }))
   }
-  if (platform !== 'win32') makeController(null)
+  if (!SYSTEMS.includes(platform)) makeController(null)
   const ids = {
     setUp,
     showStatus,
@@ -363,7 +385,7 @@ function activate(context) {
     openLog,
     removeEverything,
   }
-  if (platform !== 'win32') {
+  if (!SYSTEMS.includes(platform)) {
     for (const id of Object.keys(ids)) context.subscriptions.push(vscode.commands.registerCommand('awaydesk.' + id, () => vscode.window.showInformationMessage(SAY.notWindows)))
     if (!context.globalState.get(TOLD_NOT_WINDOWS)) {
       ready = context.globalState.update(TOLD_NOT_WINDOWS, true).then(() => { vscode.window.showInformationMessage(SAY.notWindows) })
@@ -371,7 +393,7 @@ function activate(context) {
     return
   }
   const version = context.extension && context.extension.packageJSON ? context.extension.packageJSON.version : require('./package.json').version
-  p = places({ version, extensionPath: context.extensionPath })
+  p = places({ version, extensionPath: context.extensionPath, platform })
   try { require('fs').unlinkSync(p.marker) } catch {  }
   life = createLife(p)
   makeController(hubForRemote())

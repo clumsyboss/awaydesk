@@ -86,16 +86,16 @@ async function main() {
   check('Disable with the Hub stopped: done, the devices step done by the command line', r9.result === 'done' && dev.state === 'done' && dev.removed === 2 && !(await w.busy()), JSON.stringify(dev))
   check('every device, the code and the tickets gone', j1.devices.length === 0 && j1.code === null && j1.tickets.length === 0, JSON.stringify(j1))
 
-  console.log('-- a start-with-Windows entry that cannot be deleted (Awaydesk.lnk is a folder) --')
+  console.log('-- a start-with-Windows entry that cannot be deleted (Awaydesk.lnk, or a Mac\'s LaunchAgent, is a folder) --')
   check('Turn on', (await L.turnOn()).result === 'done')
-  const lnk = path.join(w.STARTUP, 'Awaydesk.lnk')
+  const lnk = path.join(w.STARTUP, w.ENTRY)
   fs.rmSync(lnk, { force: true })
   fs.mkdirSync(path.join(lnk, 'inside'), { recursive: true })
   const d10 = []
   const r10 = await L.disable({ onStep: (s) => d10.push(s) })
   const win = d10.find((s) => s.step === 'windows' && s.state !== 'running')
   check('the windows step fails with its sentence; Disable ends partly, the other steps done', r10.result === 'partly' && r10.failed.join() === 'windows' && win.state === 'failed' &&
-    /could not be taken out of the Startup folder/.test(win.text) && !(await w.busy()) && !H.ourHooks() && H.accessOn() === false, JSON.stringify(r10) + JSON.stringify(win))
+    (w.MAC ? /could not be taken out of ~\/Library\/LaunchAgents/ : /could not be taken out of the Startup folder/).test(win.text) && !(await w.busy()) && !H.ourHooks() && H.accessOn() === false, JSON.stringify(r10) + JSON.stringify(win))
   check('the record says not finished', H.rec().disabled.finished === false)
   fs.rmSync(lnk, { recursive: true, force: true })
   const r11 = await L.disable()

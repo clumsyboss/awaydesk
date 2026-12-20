@@ -31,7 +31,7 @@ async function main() {
   fake.clear()
   fake.answer(/^Remove Awaydesk from this PC\?$/, 'Remove everything')
   const r2 = await fake.commands['awaydesk.removeEverything']()
-  check('the Hub\'s remove.js ran with the carried Node, every step fine', r2.result === 'done' && r2.code === 0 && r2.ran.node === path.join(w.ROOT, '0.1.0', 'node', 'node.exe') &&
+  check('the Hub\'s remove.js ran with the carried Node, every step fine', r2.result === 'done' && r2.code === 0 && r2.ran.node === w.nodeIn(w.ROOT, '0.1.0') &&
     r2.steps.map((s) => s.step).join() === 'phone-access,stop,sharing,https,hooks,data,sign-in,done' && r2.steps.every((s) => s.ok), JSON.stringify(r2).slice(0, 800))
   check('the Hub is stopped, the hooks are out, start with Windows is off', !(await w.busy()) && !hooksIn() && !w.shortcut() && fs.readdirSync(w.STARTUP).length === 0)
   check('the data folder and %LOCALAPPDATA%\\Awaydesk are gone', !fs.existsSync(w.DATA) && !fs.existsSync(w.ROOT))

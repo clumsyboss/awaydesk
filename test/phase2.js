@@ -497,6 +497,10 @@ async function main() {
     check('N3: the rest of ~/.claude-hub stays denied', await no(path.join(H, '.claude-hub', 'devices.json'), 'play') && files.denied(path.join(H, '.claude-hub', 'uploads-old', 'x.txt')))
 
     if (WIN) for (const dev of ['con .txt', 'NUL .log', ' aux']) { const r = await refusal(() => files.fileRead('app', path.join(app, dev))); check('N9: device name refused with 403: "' + dev + '"', r && r.status === 403, JSON.stringify(r)) }
+    if (!WIN) {
+      check('Mac: a ~/ path in the chat\'s folder reads', (await files.fileRead('app', '~/code/app/readme.md')).lang === 'markdown')
+      check('Mac: a ~/ path to a denied folder, or out of it with .., is refused', await no('~/.ssh/id_madeup') && await no('~/code/app/../../.ssh/id_madeup'))
+    } else check('Windows: a ~\\ path is refused', await no('~\\code\\app\\readme.md') && await no('~/code/app/readme.md'))
   }
 
   console.log('the WebSocket requests and the /file route')

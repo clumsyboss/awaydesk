@@ -1,4 +1,5 @@
 import { pairingWords } from "./confirmations"
+import { signInCopy, type SignInCopy } from "./sign-in-copy"
 
 export type Via = "local" | "tailnet" | "pipe"
 
@@ -30,7 +31,8 @@ export async function viaOf(doFetch: typeof fetch): Promise<Via> {
 
 export async function redeemTicket(
   ticket: string,
-  doFetch: typeof fetch
+  doFetch: typeof fetch,
+  copy: Pick<SignInCopy, "forget"> = signInCopy
 ): Promise<Redeemed> {
   let res: Response
   try {
@@ -42,7 +44,10 @@ export async function redeemTicket(
   } catch {
     return { ok: false, reason: "unreachable" }
   }
-  if (res.ok) return { ok: true }
+  if (res.ok) {
+    copy.forget()
+    return { ok: true }
+  }
   let reason: unknown
   try {
     reason = ((await res.json()) as { reason?: unknown }).reason
@@ -53,6 +58,72 @@ export async function redeemTicket(
     ok: false,
     reason: reason === "tooMany" || reason === "paused" ? reason : "invalid",
   }
+}
+
+export async function redeemCode(
+  code: string,
+  doFetch: typeof fetch,
+  copy: Pick<SignInCopy, "forget"> = signInCopy
+): Promise<CodeResult> {
+  let res: Response
+  try {
+    res = await doFetch("/pair", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code }),
+    })
+  } catch {
+    return "unreachable"
+  }
+  if (res.ok) {
+    copy.forget()
+    return "ok"
+  }
+  let reason: unknown
+  try {
+    reason = ((await res.json()) as { reason?: unknown }).reason
+  } catch {
+    reason = undefined
+  }
+  return reason === "wrong" ||
+    reason === "ended" ||
+    reason === "tooMany" ||
+    reason === "paused"
+    ? reason
+    : "refused"
+}
+
+export type CodeResult =
+  "ok" | "wrong" | "ended" | "tooMany" | "paused" | "refused" | "unreachable"
+
+export function codeFailureText(
+  r: Exclude<CodeResult, "ok">,
+  via: Via | null
+): string {
+  if (r === "wrong") return pairingWords.codeWrong
+  if (r === "ended") return pairingWords.codeEnded
+  if (r === "tooMany") return pairingWords.codeTooMany
+  if (r === "paused") return pairingWords.paused
+  if (r === "unreachable")
+    return via === "tailnet"
+      ? pairingWords.unreachableTailscale
+      : pairingWords.unreachable
+  return pairingWords.codeRefused
+}
+
+export function codeCardView(
+  expiresAt: number,
+  now: number,
+  stopped?: "used" | "tooMany"
+): { ended: false; countdown: string } | { ended: true; text: string } {
+  if (stopped === "used")
+    return { ended: true, text: pairingWords.codeCardUsed }
+  if (stopped === "tooMany")
+    return { ended: true, text: pairingWords.codeCardTooMany }
+  const left = msLeft(expiresAt, now)
+  return left > 0
+    ? { ended: false, countdown: countdownText(left) }
+    : { ended: true, text: pairingWords.codeCardEnded }
 }
 
 export function redeemFailureText(

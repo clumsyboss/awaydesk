@@ -52,20 +52,23 @@ async function versionByRunning(file, run) {
   return v
 }
 
-function vscodePrograms(home, platform) {
+function vscodePrograms(home, platform, arch) {
   const found = []
+  const a = arch || process.arch
   for (const rel of EDITOR_DIRS) {
     const dir = path.join(home, rel)
     let names = []
     try { names = fs.readdirSync(dir) } catch { continue }
     for (const n of names) {
-      const m = /^anthropic\.claude-code-(\d+\.\d+\.\d+)(?:-.+)?$/.exec(n)
+      const m = /^anthropic\.claude-code-(\d+\.\d+\.\d+)(?:-(.+))?$/.exec(n)
       if (!m) continue
+      if (m[2] && !m[2].startsWith(platform + '-')) continue
+      if (m[2] && platform === 'darwin' && a === 'x64' && m[2] === 'darwin-arm64') continue
       const file = path.join(dir, n, 'resources', 'native-binary', exe(platform))
-      if (isFile(file)) found.push({ path: file, version: m[1], source: SOURCES.vscode, editor: rel.split('/')[0] })
+      if (isFile(file)) found.push({ path: file, version: m[1], source: SOURCES.vscode, editor: rel.split('/')[0], own: !m[2] || m[2] === platform + '-' + a })
     }
   }
-  return found.sort((a, b) => compare(b.version, a.version))
+  return found.sort((x, y) => compare(y.version, x.version) || (y.own ? 1 : 0) - (x.own ? 1 : 0)).map((c) => { delete c.own; return c })
 }
 
 function sdkProgram(root, platform, arch, sdk) {
@@ -104,9 +107,9 @@ async function find(o) {
 
   const seen = []
   const fits = (c) => !!c.version && (!floor || compare(c.version, floor) >= 0)
-  const candidates = vscodePrograms(home, platform)
-  const standalone = path.join(home, '.local', 'bin', exe(platform))
-  if (isFile(standalone)) candidates.push({ path: standalone, version: null, source: SOURCES.standalone })
+  const candidates = vscodePrograms(home, platform, arch)
+  const standalone = [path.join(home, '.local', 'bin', exe(platform))].concat(platform === 'darwin' ? ['/opt/homebrew/bin/claude', '/usr/local/bin/claude'] : [])
+  for (const s of standalone) if (isFile(s)) candidates.push({ path: s, version: null, source: SOURCES.standalone })
   const own = sdkProgram(root, platform, arch, sdk)
   if (own) candidates.push(own)
   for (const c of candidates) {

@@ -2,6 +2,7 @@ const cp = require('child_process')
 const http = require('http')
 const os = require('os')
 const path = require('path')
+const procs = require('./procs')
 
 const NOT_WEB = new Set([
   21, 22, 23, 25, 53, 110, 135, 137, 138, 139, 143, 389, 443, 445, 465, 587, 636, 993, 995,
@@ -64,7 +65,52 @@ function execFileP(file, args, opts) {
 
 const sys32 = (exe) => path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', exe)
 
-async function listening(run) {
+function parseLsof(text) {
+  const out = []
+  let pid = null
+  let name = null
+  let type = null
+  for (const line of String(text || '').split(/\r?\n/)) {
+    const k = line[0]
+    const v = line.slice(1)
+    if (k === 'p') { pid = Number(v); name = null; type = null } else if (k === 'c') name = v || null
+    else if (k === 'f') type = null
+    else if (k === 't') type = v
+    else if (k === 'n' && Number.isInteger(pid)) {
+      const m = /^(\*|\[[^\]]*\]|[^:]+):(\d{1,5})$/.exec(v)
+      if (!m) continue
+      let address = m[1].replace(/^\[|\]$/g, '')
+      if (address === '*') address = type === 'IPv6' ? '::' : '0.0.0.0'
+      out.push({ address, port: Number(m[2]), pid, name })
+    }
+  }
+  return out
+}
+
+async function listeningMac(run) {
+  const r = run || execFileP
+  let out = ''
+  try { out = await r('/usr/sbin/lsof', ['+c', '0', '-nP', '-iTCP', '-sTCP:LISTEN', '-F', 'pctn'], { env: Object.assign({}, process.env, procs.C_LOCALE) }) } catch (e) { out = (e && e.stdout) || '' }
+  const rows = parseLsof(out)
+  let snap = new Map()
+  try { snap = await procs.snapshot((f, a, o) => r(f, a, o)) } catch {  }
+  return rows.map((x) => {
+    const p = snap.get(x.pid)
+    const parents = []
+    for (let q = p, i = 0; q && i < 12; i++) {
+      const pp = snap.get(q.ppid)
+      if (!pp || pp.pid === q.pid || pp.start > q.start + 1000) break
+      parents.push(pp.pid)
+      q = pp
+    }
+    return Object.assign(x, { name: x.name || (p && p.name) || null, cmd: p ? p.cmd : null, started: p ? String(p.start) : null, parents })
+  })
+}
+
+const MAC_SYSTEM = new Set(['ControlCenter', 'rapportd', 'sharingd', 'launchd', 'remoted', 'mDNSResponder', 'identityservicesd', 'AirPlayXPCHelper'])
+
+async function listening(run, platform) {
+  if ((platform || process.platform) === 'darwin') return listeningMac(run)
   const r = run || execFileP
   try {
     const out = await r(sys32('WindowsPowerShell\\v1.0\\powershell.exe'), ['-NoProfile', '-NonInteractive', '-Command', PS_SCRIPT])
@@ -101,8 +147,9 @@ function parseTasklist(text) {
 
 const LOCAL_ADDRESSES = ['127.0.0.1', '0.0.0.0', '::', '::1']
 
-function folderOf(cmd) {
+function folderOf(cmd, platform) {
   if (typeof cmd !== 'string' || !cmd) return null
+  if ((platform || process.platform) === 'darwin') return folderOfPosix(cmd)
   const args = []
   const re = /"([^"]*)"|(\S+)/g
   let m
@@ -114,6 +161,19 @@ function folderOf(cmd) {
   }
   for (const a of args.slice(1)) {
     if (/^[a-z]:[\\/]/i.test(a) && /\.[a-z0-9]{1,5}$/i.test(a) && !/\\(Program Files|Windows)\\/i.test(a)) return path.win32.dirname(path.win32.normalize(a))
+  }
+  return null
+}
+
+function folderOfPosix(cmd) {
+  const args = cmd.split(/\s+/).filter(Boolean).slice(1)
+  for (const a of args) {
+    if (!a.startsWith('/')) continue
+    const nm = /^(.*?)\/node_modules\//.exec(a)
+    if (nm && nm[1]) return path.posix.normalize(nm[1])
+  }
+  for (const a of args) {
+    if (a.startsWith('/') && /\.[a-z0-9]{1,5}$/i.test(a) && !/^\/(System|usr|bin|sbin|Library|Applications|opt\/homebrew)\//.test(a)) return path.posix.dirname(path.posix.normalize(a))
   }
   return null
 }
@@ -188,6 +248,7 @@ class LocalApps {
     const opts = o || {}
     this.hubPorts = opts.hubPorts || []
     this.run = opts.run
+    this.platform = opts.platform || process.platform
     this.probe = opts.probe || probe
     this.isDebugger = opts.isDebugger || looksLikeDebugger
     this.cacheMs = opts.cacheMs == null ? 5000 : opts.cacheMs
@@ -204,11 +265,13 @@ class LocalApps {
 
   async scan() {
     const byPort = new Map()
-    const rows = await listening(this.run)
+    const rows = await listening(this.run, this.platform)
+    const mac = this.platform === 'darwin'
     const debugPorts = new Set()
     for (const s of rows) for (const p of debugPortsOf(s.cmd)) debugPorts.add(p)
     for (const s of rows) {
       if (!LOCAL_ADDRESSES.includes(s.address) || !portAllowed(s.port, this.hubPorts) || s.port >= EPHEMERAL || s.pid === 4 || debugPorts.has(s.port)) continue
+      if (mac && MAC_SYSTEM.has(s.name)) continue
       const had = byPort.get(s.port)
       const host = s.address === '::1' ? '::1' : '127.0.0.1'
       if (!had) byPort.set(s.port, Object.assign({}, s, { host }))
@@ -217,7 +280,7 @@ class LocalApps {
     const found = await Promise.all([...byPort.values()].map(async (s) => {
       const [title, debug] = await Promise.all([this.probe(s.port, s.host), this.isDebugger(s.port, s.host).catch(() => true)])
       if (title === false || debug) return null
-      return { port: s.port, title, program: programName(s.name), folder: folderOf(s.cmd), url: 'http://localhost:' + s.port + '/', host: s.host,
+      return { port: s.port, title, program: programName(s.name), folder: folderOf(s.cmd, this.platform), url: 'http://localhost:' + s.port + '/', host: s.host,
         pid: Number.isInteger(s.pid) ? s.pid : null, started: s.started || null, parents: Array.isArray(s.parents) ? s.parents : [] }
     }))
     return found.filter(Boolean).sort((a, b) => a.port - b.port)
@@ -233,5 +296,5 @@ class LocalApps {
 
 const programName = (n) => (typeof n === 'string' && n ? n.replace(/\.exe$/i, '') : 'Unknown program')
 
-module.exports = { LocalApps, PlainError, portAllowed, localUrl, webUrl, folderOf, parseNetstat, parseTasklist, probe, listening, execFileP, sys32, NOT_WEB,
+module.exports = { LocalApps, PlainError, portAllowed, localUrl, webUrl, folderOf, parseNetstat, parseTasklist, parseLsof, listeningMac, MAC_SYSTEM, probe, listening, execFileP, sys32, NOT_WEB,
   debugPortsOf, looksLikeDebugger }

@@ -16,7 +16,12 @@ import {
   CollapsibleTrigger,
 } from "@/components/ui/collapsible"
 import { Spinner } from "@/components/ui/spinner"
-import { groupApps, withSharing, type LocalApp } from "@/core/apps"
+import {
+  APPS_INTRO,
+  groupApps,
+  withSharing,
+  type LocalApp,
+} from "@/core/apps"
 import { hub } from "@/core/hub"
 import { useHub } from "@/core/use-hub"
 import { AppCard } from "./app-card"
@@ -26,7 +31,6 @@ const REFRESH_MS = 10000
 type Loaded =
   | { state: "loading" }
   | { state: "failed"; error: string }
-  | { state: "soon"; text: string }
   | { state: "done"; apps: LocalApp[] }
 
 export function AppsScreen() {
@@ -45,22 +49,19 @@ export function AppsScreen() {
         :
           old.state === "done"
           ? old
-          : r.soon
-            ? { state: "soon", text: r.error }
-            : { state: "failed", error: r.error }
+          : { state: "failed", error: r.error }
     )
   }, [])
 
-  const soon = got.state === "soon"
   React.useEffect(() => {
-    if (!connected || soon) return
+    if (!connected) return
     const first = setTimeout(() => void read(), 0)
     const t = setInterval(() => void read(), REFRESH_MS)
     return () => {
       clearTimeout(first)
       clearInterval(t)
     }
-  }, [connected, soon, read])
+  }, [connected, read])
 
   const apps = got.state === "done" ? withSharing(got.apps, sharing) : []
   const { main, other } = groupApps(apps)
@@ -75,17 +76,15 @@ export function AppsScreen() {
         }
         back
         actions={
-          soon ? undefined : (
-            <Button
-              variant="ghost"
-              size="icon"
-              aria-label="Look again"
-              disabled={reading}
-              onClick={() => void read()}
-            >
-              <RefreshCwIcon className={reading ? "animate-spin" : ""} />
-            </Button>
-          )
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label="Look again"
+            disabled={reading}
+            onClick={() => void read()}
+          >
+            <RefreshCwIcon className={reading ? "animate-spin" : ""} />
+          </Button>
         }
       />
       <ScreenBody>
@@ -93,17 +92,6 @@ export function AppsScreen() {
           <p className="flex items-center justify-center gap-2 py-10 text-sm text-muted-foreground">
             <Spinner /> Looking at what runs on the PC…
           </p>
-        )}
-        {got.state === "soon" && (
-          <Empty>
-            <EmptyHeader>
-              <EmptyMedia variant="icon">
-                <GlobeIcon />
-              </EmptyMedia>
-              <EmptyTitle>Coming soon</EmptyTitle>
-              <EmptyDescription>{got.text}</EmptyDescription>
-            </EmptyHeader>
-          </Empty>
         )}
         {got.state === "failed" && (
           <Empty>
@@ -121,10 +109,7 @@ export function AppsScreen() {
         )}
         {got.state === "done" && apps.length > 0 && (
           <>
-            <p className="px-1 text-sm text-muted-foreground">
-              Web pages running on the PC, like a site being built. Open one
-              here to see it on the phone.
-            </p>
+            <p className="px-1 text-sm text-muted-foreground">{APPS_INTRO}</p>
             <div className="flex flex-col gap-3">
               {main.map((a) => (
                 <AppCard key={a.port} app={a} />

@@ -38,7 +38,7 @@ import {
 import type { Schedule, Session, WaitingFor } from "@/core/types"
 import { attachmentsLabel } from "@/core/uploads"
 import { useHub } from "@/core/use-hub"
-import { waitsForText } from "@/core/waiting"
+import { isWaitingFor, waitsForText } from "@/core/waiting"
 import { cn } from "@/lib/utils"
 
 export function SendLaterSheet({
@@ -92,7 +92,8 @@ function Body({
   const sessions = useHub((x) => x.sessions)
 
   const title = editing?.title ?? (session ? titleOf(session) : "this chat")
-  const waiting: WaitingFor | undefined = session?.waiting
+  const waiting: WaitingFor | undefined =
+    session && isWaitingFor(session.waiting) ? session.waiting : undefined
   const text = editing ? editText : draft.text
   const setText = editing ? setEditText : draft.setText
   const hasContent = !!text.trim() || draft.ids.length > 0 || !!editing

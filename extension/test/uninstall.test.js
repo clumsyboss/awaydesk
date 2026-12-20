@@ -8,7 +8,7 @@ const un = require('../scripts/uninstall')
 const { check } = w
 
 const LOG = path.join(w.WORLD, 'uninstall.log')
-const NODE = path.join(w.ROOT, '0.1.0', 'node', 'node.exe')
+const NODE = w.nodeIn(w.ROOT, '0.1.0')
 const hooksIn = () => { try { return fs.readFileSync(w.SETTINGS, 'utf8').includes('127.0.0.1:' + w.PORT + '/') } catch { return false } }
 const all = async () => !(await w.busy()) && !hooksIn() && !w.shortcut() && !fs.existsSync(w.DATA) && !fs.existsSync(w.ROOT)
 
@@ -52,7 +52,7 @@ async function main() {
   await w.stopHub()
   fs.rmSync(NODE, { recursive: true, maxRetries: 40, retryDelay: 250 })
   const d = await un.removeNow({ extensionPath: w.BUNDLE, logFile: LOG })
-  check('its node.exe missing: the Node inside the extension\'s folder runs remove.js', d.result.result === 'done' && d.result.ran.node === path.join(w.BUNDLE, 'node', 'node.exe') &&
+  check('its node.exe missing: the Node inside the extension\'s folder runs remove.js', d.result.result === 'done' && d.result.ran.node === w.nodeIn(w.BUNDLE) &&
     (await all()), JSON.stringify(d.lines))
   check('(set up)', await setUp())
   await w.stopHub()
@@ -78,8 +78,8 @@ async function main() {
 
   console.log('-- another system --')
   check('(set up)', await setUp())
-  const h = await un.removeNow({ platform: 'darwin', extensionPath: w.BUNDLE, logFile: LOG })
-  check('does nothing and says why', h.result === null && /Not Windows/.test(h.lines.join('\n')) && fs.existsSync(w.ROOT) && (await w.busy()))
+  const h = await un.removeNow({ platform: 'linux', extensionPath: w.BUNDLE, logFile: LOG })
+  check('does nothing and says why', h.result === null && /Not Windows or macOS/.test(h.lines.join('\n')) && fs.existsSync(w.ROOT) && (await w.busy()))
 
   console.log('-- still installed in another editor --')
   const insiders = path.join(os.homedir(), '.vscode-insiders', 'extensions')

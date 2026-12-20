@@ -8,7 +8,17 @@ const { PlainError } = require('./localapps')
 const SIZES = { 412: 915, 1280: 800 }
 const KEEP_MS = 60 * 60 * 1000
 
+function macBrowsers(home) {
+  const apps = [['Microsoft Edge', 'Microsoft Edge'], ['Google Chrome', 'Google Chrome'], ['Brave Browser', 'Brave Browser'], ['Chromium', 'Chromium']]
+  const tries = []
+  for (const base of ['/Applications', path.join(home || os.homedir(), 'Applications')]) {
+    for (const [app, exe] of apps) tries.push(path.join(base, app + '.app', 'Contents', 'MacOS', exe))
+  }
+  return tries
+}
+
 function browserBin() {
+  if (process.platform === 'darwin') return macBrowsers().find((p) => fs.existsSync(p)) || null
   const pf = [process.env['ProgramFiles(x86)'], process.env.ProgramFiles, process.env.LOCALAPPDATA].filter(Boolean)
   const tries = []
   for (const base of pf) tries.push(path.join(base, 'Microsoft', 'Edge', 'Application', 'msedge.exe'))
@@ -94,4 +104,4 @@ class Snapshots {
   }
 }
 
-module.exports = { Snapshots, pngSize, browserBin, SIZES }
+module.exports = { Snapshots, pngSize, browserBin, macBrowsers, SIZES }

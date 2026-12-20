@@ -18,7 +18,7 @@ import { metaOf, shownTitle } from "@/core/chat-meta"
 import { navigation } from "@/core/navigation"
 import type { Session } from "@/core/types"
 import { useHub } from "@/core/use-hub"
-import { waitingLine } from "@/core/waiting"
+import { isWaitingFor, waitingLine } from "@/core/waiting"
 import { cn } from "@/lib/utils"
 import { ChatRowMenu } from "./chat-row-menu"
 
@@ -73,7 +73,7 @@ export function ChatRow({
           <span className="min-w-0 truncate">{shownTitle(s, meta)}</span>
         </ItemTitle>
         <ItemDescription className="truncate">{where}</ItemDescription>
-        {s.waiting && (
+        {isWaitingFor(s.waiting) && (
           <ItemDescription className="flex items-start gap-1 text-amber-700 dark:text-amber-400">
             <HourglassIcon className="mt-[3px] size-3 shrink-0" />
             <span className="line-clamp-2 min-w-0">

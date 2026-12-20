@@ -17,7 +17,7 @@ import { metaOf, shownTitle } from "@/core/chat-meta"
 import { dotted, folderName, STATUS_LABEL } from "@/core/format"
 import { hub } from "@/core/hub"
 import { navigation } from "@/core/navigation"
-import { waitingLine } from "@/core/waiting"
+import { isWaitingFor, waitingLine } from "@/core/waiting"
 import { useHub } from "@/core/use-hub"
 import { useOverlay } from "@/core/use-hub"
 import { ChatMenu } from "./chat-menu"
@@ -57,7 +57,15 @@ export function ChatScreen({ id }: { id: string }) {
     }
   }, [id])
 
-  if (ready && !session) {
+  const movedTo = useHub((s) =>
+    s.ready && !s.sessions.some((x) => x.id === id) ? hub.movedTo(id) : null
+  )
+  React.useEffect(() => {
+    if (movedTo)
+      navigation.go({ name: "chat", id: movedTo }, { replace: true })
+  }, [movedTo])
+
+  if (ready && !session && !movedTo) {
     return (
       <Screen>
         <ScreenHeader title="Chat" back />
@@ -104,7 +112,7 @@ export function ChatScreen({ id }: { id: string }) {
           </>
         }
       />
-      {session?.waiting && (
+      {session && isWaitingFor(session.waiting) && (
         <button
           type="button"
           className="flex shrink-0 items-center gap-2 border-b bg-amber-500/10 px-4 py-2 text-left text-xs text-amber-800 dark:text-amber-300"

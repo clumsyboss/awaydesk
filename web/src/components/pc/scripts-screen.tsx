@@ -16,7 +16,7 @@ import {
 import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
 import { confirmations } from "@/core/confirmations"
-import { folderName } from "@/core/format"
+import { folderName, isTime } from "@/core/format"
 import { hub } from "@/core/hub"
 import { navigation } from "@/core/navigation"
 import {
@@ -256,7 +256,9 @@ export function ScriptRow({
 }
 
 const timeOf = (at: number) =>
-  new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+  isTime(at)
+    ? new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+    : ""
 
 export function RecentRuns({
   runs,

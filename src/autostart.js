@@ -9,32 +9,87 @@ const SERVER = path.join(__dirname, 'server.js')
 const STARTUP_NAME = 'Awaydesk.lnk'
 const FORMER_STARTUP_NAMES = ['Remote CC Hub.lnk', 'Remote CC Hub.vbs', 'Claude Hub.vbs']
 
-function startupDir() {
+const MAC_LABEL = 'com.awaydeskapp.hub'
+const MAC_PLIST = MAC_LABEL + '.plist'
+const LAUNCHCTL = '/bin/launchctl'
+const isMac = (o) => ((o && o.platform) || process.platform) === 'darwin'
+
+function startupDir(o) {
+  if (isMac(o)) return path.join(require('os').homedir(), 'Library', 'LaunchAgents')
   return path.join(process.env.APPDATA || '', 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup')
 }
 
-function startupScript(dir) {
-  return path.join(dir || startupDir(), STARTUP_NAME)
+function startupScript(dir, o) {
+  return path.join(dir || startupDir(o), isMac(o) ? MAC_PLIST : STARTUP_NAME)
 }
 
-function startupEntries(dir) {
-  const d = dir || startupDir()
-  return [STARTUP_NAME, ...FORMER_STARTUP_NAMES].map((n) => path.join(d, n)).filter((f) => fs.existsSync(f))
+function startupEntries(dir, o) {
+  const d = dir || startupDir(o)
+  const names = isMac(o) ? [MAC_PLIST] : [STARTUP_NAME, ...FORMER_STARTUP_NAMES]
+  return names.map((n) => path.join(d, n)).filter((f) => fs.existsSync(f))
 }
 
-function signInStatus(dir) {
-  const files = startupEntries(dir)
+function signInStatus(dir, o) {
+  const files = startupEntries(dir, o)
+  if (isMac(o)) return { on: files.length > 0, kind: files.length ? 'launchagent' : null, files }
   const kind = files.some((f) => path.basename(f) === STARTUP_NAME) ? 'shortcut' : files.length ? 'script' : null
   return { on: files.length > 0, kind, files }
 }
 
+const xml = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+const unxml = (s) => String(s).replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&')
+
+function launchAgent(o) {
+  return '<?xml version="1.0" encoding="UTF-8"?>\n' +
+    '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n' +
+    '<plist version="1.0">\n<dict>\n' +
+    '  <key>Label</key>\n  <string>' + MAC_LABEL + '</string>\n' +
+    '  <key>ProgramArguments</key>\n  <array>\n    <string>' + xml(o.node) + '</string>\n    <string>' + xml(path.posix.join(o.hub, 'src', 'launch.js')) + '</string>\n  </array>\n' +
+    '  <key>WorkingDirectory</key>\n  <string>' + xml(o.hub) + '</string>\n' +
+    '  <key>RunAtLoad</key>\n  <true/>\n' +
+    '  <key>AbandonProcessGroup</key>\n  <true/>\n' +
+    '  <key>LimitLoadToSessionType</key>\n  <string>Aqua</string>\n' +
+    '</dict>\n</plist>\n'
+}
+
+function readLaunchAgent(file) {
+  let t
+  try { t = fs.readFileSync(file, 'utf8') } catch { return null }
+  const args = /<key>ProgramArguments<\/key>\s*<array>\s*<string>([^<]*)<\/string>\s*<string>([^<]*)<\/string>/.exec(t)
+  const cwd = /<key>WorkingDirectory<\/key>\s*<string>([^<]*)<\/string>/.exec(t)
+  if (!args || !t.includes('<string>' + MAC_LABEL + '</string>')) return null
+  return { target: unxml(args[1]), args: unxml(args[2]), cwd: cwd ? unxml(cwd[1]) : null }
+}
+
+function launchctl(args) {
+  try { cp.execFileSync(LAUNCHCTL, args, { stdio: 'ignore', timeout: 15000 }); return true } catch { return false }
+}
+const guiDomain = () => 'gui/' + (typeof process.getuid === 'function' ? process.getuid() : 0)
+function ctlFor(d, o) {
+  if (o && o.launchctl) return o.launchctl
+  let own = null
+  try { own = path.join(require('os').userInfo().homedir, 'Library', 'LaunchAgents') } catch {  }
+  const same = (p) => { let r = path.resolve(p); try { r = fs.realpathSync.native(r) } catch {  } return r.toLowerCase() }
+  return own && same(d) === same(own) ? launchctl : () => false
+}
+
 function installStartup(dir, o) {
-  const d = dir || startupDir()
+  const d = dir || startupDir(o)
   const node = path.resolve((o && o.node) || process.execPath)
   const hub = path.resolve((o && o.hub) || ROOT)
   if (!fs.existsSync(path.join(hub, 'src', 'launch.js'))) throw new Error('No Hub in ' + hub + ' (src/launch.js is missing).')
   if (!fs.existsSync(node)) throw new Error('No Node program at ' + node + '.')
   fs.mkdirSync(d, { recursive: true })
+  if (isMac(o)) {
+    const run = ctlFor(d, o)
+    const file = startupScript(d, o)
+    const tmp = file + '.' + process.pid + '.tmp'
+    fs.writeFileSync(tmp, launchAgent({ node, hub }), { mode: 0o644 })
+    fs.renameSync(tmp, file)
+    run(['bootout', guiDomain() + '/' + MAC_LABEL])
+    const loaded = o && o.load ? run(['bootstrap', guiDomain(), file]) : false
+    return { file, replaced: [], node, hub, loaded }
+  }
   const file = startupScript(d)
   fs.writeFileSync(file, shortcut({ target: node, args: '"' + path.join(hub, 'src', 'launch.js') + '"', cwd: hub,
     description: 'Starts Awaydesk in the background' }))
@@ -45,23 +100,25 @@ function installStartup(dir, o) {
   return { file, replaced, node, hub }
 }
 
-function removeStartup(dir) {
+function removeStartup(dir, o) {
   const removed = []
-  for (const f of startupEntries(dir)) {
+  if (isMac(o)) ctlFor(dir || startupDir(o), o)(['bootout', guiDomain() + '/' + MAC_LABEL])
+  for (const f of startupEntries(dir, o)) {
     try { fs.unlinkSync(f); removed.push(f) } catch {  }
   }
   return removed
 }
 
-function startupOff(dir) {
-  const removed = removeStartup(dir)
-  return { removed, left: startupEntries(dir) }
+function startupOff(dir, o) {
+  const removed = removeStartup(dir, o)
+  return { removed, left: startupEntries(dir, o) }
 }
 
-function signInStep(dir) {
-  const { removed, left } = startupOff(dir)
-  const text = removed.length ? 'Removed ' + removed.map((f) => path.basename(f)).join(' and ') + ' from the Startup folder.' : 'It was not set to start at sign-in.'
-  if (left.length) return { ok: false, changed: removed.length > 0, text: (removed.length ? text + ' ' : '') + 'Could not delete ' + left.map((f) => path.basename(f)).join(' and ') + ' from the Startup folder, so Awaydesk still starts at sign-in.' }
+function signInStep(dir, o) {
+  const { removed, left } = startupOff(dir, o)
+  const where = isMac(o) ? ' from LaunchAgents' : ' from the Startup folder'
+  const text = removed.length ? 'Removed ' + removed.map((f) => path.basename(f)).join(' and ') + where + '.' : 'It was not set to start at sign-in.'
+  if (left.length) return { ok: false, changed: removed.length > 0, text: (removed.length ? text + ' ' : '') + 'Could not delete ' + left.map((f) => path.basename(f)).join(' and ') + where + ', so Awaydesk still starts at sign-in.' }
   return { ok: true, changed: removed.length > 0, text }
 }
 
@@ -111,6 +168,7 @@ function pidAlive(pid) {
 }
 
 function processInfo(pid) {
+  if (process.platform === 'darwin') return require('./procs').processInfoSync(pid)
   if (!Number.isInteger(pid) || pid <= 0 || process.platform !== 'win32') return null
   try {
     const out = cp.execFileSync(require('./pc').POWERSHELL, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command',
@@ -121,13 +179,14 @@ function processInfo(pid) {
   } catch { return null }
 }
 
-function backgroundPid(data) {
+function backgroundPid(data, o) {
   const file = path.join(data, 'hub.pid')
   let lines
   try { lines = fs.readFileSync(file, 'utf8').trim().split(/\s+/) } catch { return null }
   const pid = Number(lines[0])
-  const info = pidAlive(pid) ? processInfo(pid) : null
-  if (!info || lines[1] !== info.start || !/^node\.exe$/i.test(info.name)) { try { fs.unlinkSync(file) } catch {  } return null }
+  const info = ((o && o.alive) || pidAlive)(pid) ? ((o && o.info) || processInfo)(pid) : null
+  const program = isMac(o) ? /^node$/ : /^node\.exe$/i
+  if (!info || lines[1] !== info.start || !program.test(info.name)) { try { fs.unlinkSync(file) } catch {  } return null }
   return pid
 }
 
@@ -160,7 +219,7 @@ async function stopBackground(o) {
   return { clean: false, killed: true, left }
 }
 
-module.exports = { STARTUP_NAME, FORMER_STARTUP_NAMES, startupDir, startupScript, startupEntries, signInStatus, installStartup, removeStartup, startupOff, signInStep, shortcut, readShortcut, processInfo, backgroundPid, portBusy, startBackground, askToStop, stopBackground }
+module.exports = { STARTUP_NAME, FORMER_STARTUP_NAMES, MAC_LABEL, MAC_PLIST, launchAgent, readLaunchAgent, startupDir, startupScript, startupEntries, signInStatus, installStartup, removeStartup, startupOff, signInStep, shortcut, readShortcut, processInfo, backgroundPid, portBusy, startBackground, askToStop, stopBackground }
 
 if (require.main === module) {
   const { DATA, PORT } = require('./server')
@@ -168,12 +227,14 @@ if (require.main === module) {
   const argv = process.argv.slice(3)
   const val = (f) => { const i = argv.indexOf(f); return i >= 0 && i + 1 < argv.length ? argv[i + 1] : null }
   const win = process.platform === 'win32'
+  const mac = process.platform === 'darwin'
+  const system = mac ? 'your Mac' : 'Windows'
   ;(async () => {
     if (cmd === 'on') {
-      if (!win) { console.log('Starting with the computer is only set up for Windows so far.'); process.exitCode = 1; return }
+      if (!win && !mac) { console.log('Starting with the computer is only set up for Windows and macOS so far.'); process.exitCode = 1; return }
       let made
       try { made = installStartup(null, { node: val('--node'), hub: val('--hub') }) } catch (e) { console.log(e.message); process.exitCode = 1; return }
-      console.log('Awaydesk will start in the background whenever you sign in to Windows.')
+      console.log('Awaydesk will start in the background whenever you sign in to ' + system + '.')
       console.log('  ' + made.file)
       if (made.replaced.length) console.log('Removed the script an earlier install put there: ' + made.replaced.map((f) => path.basename(f)).join(', '))
       if (argv.includes('--no-start')) return
@@ -182,9 +243,9 @@ if (require.main === module) {
     } else if (cmd === 'off') {
       const off = startupOff()
       if (off.left.length) {
-        console.log('Could not delete ' + off.left.map((f) => path.basename(f)).join(' and ') + ' from the Startup folder, so Awaydesk still starts with Windows.')
+        console.log('Could not delete ' + off.left.map((f) => path.basename(f)).join(' and ') + (mac ? ' from LaunchAgents' : ' from the Startup folder') + ', so Awaydesk still starts with ' + system + '.')
         process.exitCode = 1
-      } else if (off.removed.length) { console.log('Awaydesk won\'t start with Windows any more.') } else { console.log('It wasn\'t set to start with Windows.') }
+      } else if (off.removed.length) { console.log('Awaydesk won\'t start with ' + system + ' any more.') } else { console.log('It wasn\'t set to start with ' + system + '.') }
       if (backgroundPid(DATA)) console.log('It\'s still running in the background for now; npm run stop stops it.')
     } else if (cmd === 'start') {
       if (await portBusy(PORT)) { console.log('The hub is already running.'); return }
@@ -203,13 +264,14 @@ if (require.main === module) {
       const pid = backgroundPid(DATA)
       const busy = await portBusy(PORT)
       console.log('Running:            ' + (pid ? 'yes, in the background' : busy ? 'yes, in a window' : 'no'))
-      const at = win ? signInStatus() : { on: false, kind: null, files: [] }
+      const at = win || mac ? signInStatus() : { on: false, kind: null, files: [] }
       if (argv.includes('--json')) {
-        const sc = at.kind === 'shortcut' ? readShortcut(startupScript()) : null
+        const sc = at.kind === 'shortcut' ? readShortcut(startupScript()) : at.kind === 'launchagent' ? readLaunchAgent(startupScript()) : null
         console.log(JSON.stringify({ running: !!(pid || busy), background: !!pid, pid: pid || null, signIn: { on: at.on, kind: at.kind, files: at.files,
           node: sc ? sc.target : null, hub: sc ? sc.cwd : null } }))
         return
       }
+      if (mac) { console.log('Starts with your Mac: ' + (at.on ? 'yes (a LaunchAgent, ' + MAC_PLIST + ')' : 'no')); if (pid) console.log('Log:                ' + path.join(DATA, 'hub.log')); return }
       console.log('Starts with Windows: ' + (at.kind === 'shortcut' ? 'yes (a shortcut in the Startup folder)' : at.on ? 'yes (an earlier install’s shortcut or script in the Startup folder)' : 'no'))
       if (at.kind === 'script') console.log('                    (npm run autostart:on replaces it with the new shortcut)')
       if (pid) console.log('Log:                ' + path.join(DATA, 'hub.log'))

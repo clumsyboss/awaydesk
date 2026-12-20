@@ -57,7 +57,13 @@ export function folderName(path: string) {
   return path.split(/[\\/]/).filter(Boolean).pop() || path
 }
 
+export const isTime = (t: unknown): t is number =>
+  typeof t === "number" &&
+  Number.isFinite(t) &&
+  !Number.isNaN(new Date(t).getTime())
+
 export function timeAgo(t: number, now = Date.now()) {
+  if (!isTime(t)) return ""
   const s = Math.round((now - t) / 1000)
   if (s < 60) return "just now"
   if (s < 3600) return Math.round(s / 60) + " min ago"
@@ -66,6 +72,7 @@ export function timeAgo(t: number, now = Date.now()) {
 }
 
 export function clockTime(t: number) {
+  if (!isTime(t)) return ""
   return new Date(t).toLocaleTimeString([], {
     hour: "numeric",
     minute: "2-digit",

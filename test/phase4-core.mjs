@@ -145,6 +145,24 @@ for (const v of [{ name: 'screen' }, { name: 'scripts', chatId: '11111111-1111-4
 }
 check('an address that is not a run is the list', NAV.viewOf('#run=../x').name === 'list' && NAV.viewOf('#scripts=zzz').name === 'list')
 
+console.log('phone: a message larger than the live connection takes')
+{
+  const { Hub, TOO_BIG_TO_SEND } = await core('hub.ts')
+  const h = new Hub()
+  const sent = []
+  const notices = []
+  h.ws = { readyState: 1, send: (s) => sent.push(s), close() {} }
+  h.onNotice((n) => notices.push(n))
+  h.stop('s1')
+  check('an ordinary message goes, and nothing is said', sent.length === 1 && notices.length === 0)
+  h.message({ id: 's1', readonly: false }, 'x'.repeat(300 * 1024))
+  check('a long text is cut past the hub\'s limits and goes, and nothing is said', sent.length === 2 && JSON.parse(sent[1]).text.length === 200 * 1024 + 1 && notices.length === 0)
+  const big = h.send({ type: 'formAnswer', id: 's1', answers: { a: 'é'.repeat(1100 * 1024) } })
+  check('one still larger than the connection takes is not sent, and the person is told so in plain words', big === false && sent.length === 2 && notices.length === 1 && notices[0].type === 'error' && notices[0].text === TOO_BIG_TO_SEND && /too big to send/.test(TOO_BIG_TO_SEND))
+  h.ws = { readyState: 3, send: (s) => sent.push(s), close() {} }
+  check('while the connection is down nothing is sent and nothing is said (the page shows it is reconnecting)', h.send({ type: 'stop', id: 's1' }) === false && notices.length === 1)
+}
+
 console.log('\n' + passed + ' passed, ' + failed + ' failed')
 console.log('TEST-FILE-COMPLETE ' + (passed + failed))
 process.exit(failed ? 1 : 0)

@@ -1,3 +1,4 @@
+import { isTime } from "./format"
 import type { Schedule, ScheduleStatus, Session } from "./types"
 
 const MIN = 60 * 1000
@@ -22,6 +23,7 @@ export const daysAhead = (t: number, now = Date.now()) =>
   Math.round((dayStart(t) - dayStart(now)) / (24 * HOUR))
 
 export function whenText(t: number, now = Date.now()) {
+  if (!isTime(t)) return ""
   const days = daysAhead(t, now)
   const time = clockOf(t)
   if (days === 0) return `${time} today`
@@ -60,6 +62,7 @@ export function withTime(base: number | null, time: string, now = Date.now()) {
 }
 
 export function timeBox(t: number) {
+  if (!isTime(t)) return ""
   const d = new Date(t)
   const two = (n: number) => String(n).padStart(2, "0")
   return `${two(d.getHours())}:${two(d.getMinutes())}`
@@ -128,7 +131,7 @@ export function pcTimeText(
   pcTimeZone: string | null,
   phoneTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone
 ) {
-  if (!pcTimeZone || pcTimeZone === phoneTimeZone) return null
+  if (!pcTimeZone || pcTimeZone === phoneTimeZone || !isTime(t)) return null
   try {
     const time = new Date(t).toLocaleString("en-US", {
       timeZone: pcTimeZone,
@@ -143,13 +146,17 @@ export function pcTimeText(
 }
 
 export function scheduleLine(s: Schedule, now = Date.now()) {
+  const after = (lead: string, t: number) => {
+    const w = whenText(t, now)
+    return w ? `${lead}${lead ? " " : ""}${w}` : lead.replace(/,$/, "")
+  }
   if (s.status === "waiting" || s.status === "sending")
     return s.kind === "reset"
-      ? `When the limit resets, ${whenText(s.at, now)}`
-      : whenText(s.at, now)
+      ? after("When the limit resets,", s.at)
+      : after("", s.at)
   const at = s.doneAt ?? s.at
-  if (s.status === "sent") return `Sent ${whenText(at, now)}`
-  return `For ${whenText(s.at, now)}`
+  if (s.status === "sent") return after("Sent", at)
+  return after("For", s.at)
 }
 
 export function inOrder(list: Schedule[]) {

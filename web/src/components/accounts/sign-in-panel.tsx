@@ -40,8 +40,7 @@ export function SignInPanel({
     const c = code.trim()
     if (!c) return
     if (await confirm(confirmations.sendSignInCode(signin.label))) {
-      hub.sendSignInCode(c)
-      setCode("")
+      if (hub.sendSignInCode(c)) setCode("")
     }
   }
   const cancel = async () => {

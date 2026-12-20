@@ -5,7 +5,7 @@ const copy = require('../lib/copy')
 const fake = require('./fake-vscode')
 const { check } = w
 
-const at = (v) => ({ copy: path.join(w.ROOT, v), hub: path.join(w.ROOT, v, 'hub'), node: path.join(w.ROOT, v, 'node', 'node.exe') })
+const at = (v) => ({ copy: path.join(w.ROOT, v), hub: path.join(w.ROOT, v, 'hub'), node: w.nodeIn(w.ROOT, v) })
 const current = () => copy.readCurrent(path.join(w.ROOT, 'current.json'))
 
 async function brokenBundle() {
@@ -62,7 +62,7 @@ async function main() {
   check('the old Hub is stopped and the new one runs from the 0.1.1 copy', r1.result === 'updated' && r1.from === '0.1.0' && st1 && st1.hub.folder === at('0.1.1').hub &&
     st1.hub.node === at('0.1.1').node && st1.hub.pid !== pid0, JSON.stringify(r1))
   const sc = w.shortcut()
-  check('start with Windows points at the new copy', sc && sc.target === at('0.1.1').node && sc.cwd === at('0.1.1').hub && fs.readdirSync(w.STARTUP).join() === 'Awaydesk.lnk')
+  check('start with Windows points at the new copy', sc && sc.target === at('0.1.1').node && sc.cwd === at('0.1.1').hub && fs.readdirSync(w.STARTUP).join() === w.ENTRY)
   const cur = current()
   check('current.json records 0.1.1', cur.version === '0.1.1' && cur.hub === at('0.1.1').hub && cur.node === at('0.1.1').node && cur.from === '0.1.0' && cur.setUp === true)
   check('the old copy is deleted, and only after the new Hub answered', !fs.existsSync(at('0.1.0').copy) && seen.newAnswers && seen.oldGone && seen.newAnswers <= seen.oldGone,

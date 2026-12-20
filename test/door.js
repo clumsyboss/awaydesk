@@ -163,7 +163,7 @@ async function main() {
     r = await pairBody({ code: c.code })
     check('a 6-digit code through the pipe: {ok:false, reason:"ticketOnly"}', r.status === 403 && json(r).ok === false && json(r).reason === 'ticketOnly')
     r = await localReq('/pair', { method: 'POST', body: JSON.stringify({ code: c.code }), headers: { 'Content-Type': 'application/json', Origin: 'http://127.0.0.1:' + localPort } })
-    check('... and that code still works from this PC (it wasn\'t used up)', r.status === 200 && json(r).ok === true && /^hub=[a-f0-9]{64}; HttpOnly; SameSite=Lax; Path=\/; Max-Age=31536000$/.test(r.headers['set-cookie'][0]))
+    check('... and that code still works from this PC (it wasn\'t used up)', r.status === 200 && json(r).ok === true && /^hub=[a-f0-9]{64}; HttpOnly; SameSite=Lax; Path=\/; Max-Age=31536000; Priority=High$/.test(r.headers['set-cookie'][0]))
     r = await pairBody({})
     check('/pair with neither: {ok:false, reason:"invalid"}', r.status === 403 && json(r).reason === 'invalid')
     pushed.length = 0
@@ -171,7 +171,7 @@ async function main() {
     r = await pairBody({ ticket: t0.ticket })
     const cookie = pipeCookie(r)
     check('a ticket through the pipe signs the device in: {ok:true}', r.status === 200 && json(r).ok === true && !!cookie)
-    check('the cookie: __Host-hub, Secure, HttpOnly, SameSite=Lax, Path=/', /^__Host-hub=[a-f0-9]{64}; Secure; HttpOnly; SameSite=Lax; Path=\/; Max-Age=31536000$/.test(r.headers['set-cookie'][0]), r.headers['set-cookie'][0])
+    check('the cookie: __Host-hub, Secure, HttpOnly, SameSite=Lax, Path=/, Priority=High', /^__Host-hub=[a-f0-9]{64}; Secure; HttpOnly; SameSite=Lax; Path=\/; Max-Age=31536000; Priority=High$/.test(r.headers['set-cookie'][0]), r.headers['set-cookie'][0])
     r = await pairBody({ ticket: t0.ticket })
     check('the same ticket again: {ok:false, reason:"invalid"}', r.status === 403 && json(r).ok === false && json(r).reason === 'invalid')
     const added = await until(() => localGot.slice(seenBefore).find((m) => m.type === 'deviceAdded'))
@@ -185,12 +185,14 @@ async function main() {
     check('its hello says via: "pipe"', !!hello && hello.via === 'pipe')
     let rid = 0
     const ask = async (sock, m) => { const reqId = 'q' + ++rid; sock.ws.send(JSON.stringify(Object.assign({ reqId }, m))); return until(() => sock.got.find((x) => x.reqId === reqId)) }
-    for (const type of ['localApps', 'shareApp', 'stopSharing']) {
+    for (const type of ['localApps', 'stopSharing']) {
       const a = await ask(w, { type, port: 5173 })
-      check(type + ' through the pipe: answered "coming soon", with the mark', !!a && a.type === type + 'Result' && a.ok === false && a.soon === true &&
-        a.error === 'Opening apps from this PC through Remote access is coming soon.', JSON.stringify(a))
-      check(type + ' through the pipe: no word of Tailscale or the internet connection', !!a && !/Tailscale|internet connection/i.test(a.error || ''))
+      check(type + ' through the pipe: answered (no "coming soon" any more)', !!a && a.type === type + 'Result' && a.ok === true && a.soon === undefined, JSON.stringify(a))
     }
+    const sa = await ask(w, { type: 'shareApp', port: 5173 })
+    check('shareApp through the pipe, the relay not signed in: "The page couldn\'t be shared just now. Try again in a minute.", reason not-now', !!sa && sa.ok === false && sa.soon === undefined &&
+      sa.reason === 'not-now' && sa.error === 'The page couldn\'t be shared just now. Try again in a minute.', JSON.stringify(sa))
+    check('shareApp through the pipe: no word of Tailscale or the internet connection', !!sa && !/Tailscale|internet connection/i.test(sa.error || ''))
     const lw = { ws: localWs, got: localGot }
     const la = await ask(lw, { type: 'localApps' })
     check('... and still answered from this PC', !!la && la.type === 'localAppsResult' && la.ok === true, JSON.stringify(la))
@@ -334,9 +336,7 @@ async function main() {
     check('turned on again at the PC: still off over the pipe until switched on for it', a.ok && a.clipboard === true && a.clipboardPipe === false &&
       !app.pcAccess.on('clipboard', 'pipe') && app.pcAccess.on('clipboard'))
     a = await ask(pw, { type: 'openLink', url: 'http://localhost:5173/x' })
-    check('openLink over the pipe for an unshared page: its own sentence, with the mark', a.ok === false && a.soon === true && a.needsShare === undefined &&
-      a.error === 'That page is on the PC. Opening it through Remote access is coming soon.', JSON.stringify(a))
-    check('... no word of Tailscale or the internet connection', !/Tailscale|internet connection/i.test(a.error || ''))
+    check('openLink over the pipe for an unshared page: the offer to share, as on Tailscale', a.ok === true && a.needsShare === true && a.port === 5173 && a.soon === undefined, JSON.stringify(a))
     a = await ask(lw, { type: 'openLink', url: 'http://localhost:5173/x' })
     check('... at the PC: the offer to share, as before', a.ok === true && a.needsShare === true && a.port === 5173)
     a = await ask(pw, { type: 'openLink', url: 'https://example.com/' })

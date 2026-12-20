@@ -221,6 +221,9 @@ const installed = (settings) => kinds(settings).size > 0
 function update(file, change, edit) {
   let raw = null
   try { raw = fs.readFileSync(file, 'utf8') } catch (e) { if (e.code !== 'ENOENT') throw e }
+  let mode = 0o600
+  try { mode = fs.statSync(file).mode & 0o777 } catch {  }
+  const write = (f, text) => { fs.writeFileSync(f, text, { mode }); try { fs.chmodSync(f, mode) } catch {  } }
   let settings = {}
   const empty = raw !== null && raw.trim() === ''
   if (raw !== null && !empty) {
@@ -234,7 +237,7 @@ function update(file, change, edit) {
   let backup = null
   if (raw !== null && !empty) {
     backup = file + '.before-claude-hub-' + new Date().toISOString().replace(/[:.]/g, '-')
-    fs.writeFileSync(backup, raw)
+    write(backup, raw)
   }
   const indent = raw ? ((/^﻿?\{\r?\n([ \t]+)"/.exec(raw) || [])[1] || '  ') : '  '
   const nl = raw && raw.includes('\r\n') ? '\r\n' : '\n'
@@ -252,7 +255,7 @@ function update(file, change, edit) {
   }
   fs.mkdirSync(path.dirname(file), { recursive: true })
   const tmp = file + '.tmp-' + process.pid
-  fs.writeFileSync(tmp, out)
+  write(tmp, out)
   fs.renameSync(tmp, file)
   return { changed: true, backup }
 }

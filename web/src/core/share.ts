@@ -1,4 +1,5 @@
 import { fileUrl } from "./files"
+import { fetchSignedIn } from "./sign-in-copy"
 
 export type ShareResult = "shared" | "downloaded" | "cancelled" | "failed" | "busy"
 
@@ -16,7 +17,7 @@ export async function shareFile(
 ): Promise<ShareResult> {
   try {
     if (nav.share && nav.canShare) {
-      const res = await fetcher(fileUrl(chatId, path, true), {
+      const res = await fetchSignedIn(fetcher, fileUrl(chatId, path, true), {
         credentials: "same-origin",
       })
       if (res.status === 503) return "busy"

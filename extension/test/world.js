@@ -61,17 +61,23 @@ async function hubStatus() {
 }
 
 const LOCAL = process.env.LOCALAPPDATA
-const ROOT = path.join(LOCAL, 'Awaydesk')
-const STARTUP = path.join(process.env.APPDATA, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup')
+const ROOT = require('../lib/places').places({ env: process.env }).root
+const MAC = process.platform === 'darwin'
+const STARTUP = MAC ? path.join(os.homedir(), 'Library', 'LaunchAgents') : path.join(process.env.APPDATA, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup')
+const ENTRY = MAC ? require('../lib/places').MAC_AGENT : 'Awaydesk.lnk'
 const SETTINGS = path.join(os.homedir(), '.claude', 'settings.json')
 const DATA = process.env.CLAUDE_HUB_HOME
 
 function shortcut() {
-  const f = path.join(STARTUP, 'Awaydesk.lnk')
+  const f = path.join(STARTUP, ENTRY)
   if (!fs.existsSync(f)) return null
   const auto = require(path.join(BUNDLE, 'hub', 'src', 'autostart.js'))
+  if (MAC) return (auto.readLaunchAgent && auto.readLaunchAgent(f)) || { error: 'not a LaunchAgent of Awaydesk\'s' }
   try { return auto.readShortcut(f) } catch (e) { return { error: e.message } }
 }
+
+const launchArg = (hub) => MAC ? path.join(hub, 'src', 'launch.js') : '"' + path.join(hub, 'src', 'launch.js') + '"'
+const nodeIn = (...dir) => path.join(...dir, ...require('../lib/places').nodeParts())
 
 function alive(pid) {
   try { process.kill(pid, 0); return true } catch (e) { return !!(e && e.code === 'EPERM') }
@@ -94,4 +100,4 @@ async function stopHub() {
   return free
 }
 
-module.exports = { WORLD, BUNDLE, PORT, PROXY, LOCAL, ROOT, STARTUP, SETTINGS, DATA, check, done, sleep, until, busy, get, secret, hubStatus, shortcut, stopHub, alive, hubPid }
+module.exports = { WORLD, BUNDLE, PORT, PROXY, LOCAL, ROOT, MAC, STARTUP, ENTRY, SETTINGS, DATA, check, done, sleep, until, busy, get, secret, hubStatus, shortcut, launchArg, nodeIn, stopHub, alive, hubPid }

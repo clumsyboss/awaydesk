@@ -150,6 +150,78 @@ async function main() {
     pics.close()
   }
 
+  console.log('screen glance and clipboard on a Mac, through fake system programs')
+  {
+    const { MAC, MAC_CLIP_IMAGE, macScreens, sipsSize } = require('../src/pc')
+    const access = new PcAccess(path.join(H, 'pcm', 'pc-access.json'))
+    access.set({ screen: true, clipboard: true })
+    let mode = 'ok'
+    const PROFILE = JSON.stringify({ SPDisplaysDataType: [{ spdisplays_ndrvs: [
+      { _name: 'Side', _spdisplays_pixels: '1920 x 1080' },
+      { _name: 'Built-in', _spdisplays_pixels: '3024 x 1964', spdisplays_main: 'spdisplays_yes' }] }] })
+    let size = { w: 3024, h: 1964 }
+    const realCalls = []
+    const execWithArgs = async (file, args, opts) => {
+      const o = opts || {}
+      realCalls.push({ file, args, opts: o })
+      if (mode === 'fail') throw new Error('made-up failure')
+      if (file === MAC.profiler) return { stdout: PROFILE }
+      if (file === MAC.screencapture) { fs.writeFileSync(args.at(-1), PNG); return { stdout: '' } }
+      if (file === MAC.sips && args[0] === '-Z') { const k = Number(args[1]) / Math.max(size.w, size.h); size = { w: Math.round(size.w * k), h: Math.round(size.h * k) }; return { stdout: '' } }
+      if (file === MAC.sips) return { stdout: args.at(-1) + '\n  pixelWidth: ' + size.w + '\n  pixelHeight: ' + size.h + '\n' }
+      if (file === MAC.osascript) { if (mode === 'image') { fs.writeFileSync(o.env.HUB_PC_OUT, PNG); return { stdout: 'image\n' } } return { stdout: 'none\n' } }
+      if (file === MAC.pbpaste) return { stdout: mode === 'empty' ? '' : NASTY }
+      if (file === MAC.pbcopy) return { stdout: '' }
+      throw new Error('unknown program ' + file)
+    }
+    const ps = fakeRunner(() => { throw new Error('PowerShell on a Mac') })
+    const pc = new PcScreen({ access, dir: path.join(H, 'pcm', 'pictures'), run: ps, exec: execWithArgs, platform: 'darwin', shotEveryMs: 0, clipEveryMs: 0 })
+    const list = await pc.screenList()
+    check('Mac: screens from system_profiler, the main one first as screencapture counts them',
+      list.screens.length === 2 && list.screens[0].name === 'Screen 1 (main)' && list.screens[0].width === 3024 && list.screens[1].id === '2' && list.screens[1].width === 1920)
+    check('Mac: macScreens of nothing readable is an empty list', macScreens('not json').length === 0 && macScreens('{}').length === 0)
+    check('Mac: sipsSize reads sips', sipsSize('x\n  pixelWidth: 12\n  pixelHeight: 34\n').width === 12 && sipsSize('').height === 0)
+    const shot = await pc.screenShot('d1', '2')
+    const capture = realCalls.find((c) => c.file === MAC.screencapture)
+    check('Mac: screencapture by full path, silent, one screen with -D, into the hub\'s folder',
+      capture && capture.args.join(' ').startsWith('-x -t png -D 2 ') && capture.args.at(-1).startsWith(path.join(H, 'pcm', 'pictures')))
+    check('Mac: a picture larger than 2560 is made smaller by sips -Z, its size the new one', shot.width === 2560 && shot.height === Math.round(1964 * 2560 / 3024) && realCalls.some((c) => c.file === MAC.sips && c.args[0] === '-Z' && c.args[1] === '2560'))
+    check('Mac: the picture is kept', fs.readFileSync(pc.pictures.get('screen', shot.id)).equals(PNG) && !shot.black)
+    const all = realCalls.length
+    await pc.screenShot('d1', 'all')
+    check('Mac: "all" is one picture with no -D (the main screen)', !realCalls.slice(all).find((c) => c.file === MAC.screencapture).args.includes('-D'))
+    check('Mac: PowerShell never ran', ps.calls.length === 0)
+    const text = await pc.clipGet('d1')
+    check('Mac: clipboard text from pbpaste in UTF-8, unchanged', text.kind === 'text' && text.text === NASTY && realCalls.find((c) => c.file === MAC.pbpaste).opts.env.LANG === 'en_US.UTF-8')
+    const osa = realCalls.find((c) => c.file === MAC.osascript)
+    check('Mac: the picture check is a fixed script on osascript\'s stdin, where to save in the environment',
+      osa.args.length === 1 && osa.args[0] === '-' && osa.opts.stdin === MAC_CLIP_IMAGE && /system attribute "HUB_PC_OUT"/.test(MAC_CLIP_IMAGE) && /PNGf/.test(MAC_CLIP_IMAGE))
+    mode = 'image'
+    size = { w: 10, h: 20 }
+    const img = await pc.clipGet('d2')
+    check('Mac: a picture on the clipboard is kept, with its size', img.kind === 'image' && img.width === 10 && img.height === 20 && fs.readFileSync(pc.pictures.get('clip', img.id)).equals(PNG))
+    mode = 'empty'
+    check('Mac: an empty clipboard says so', (await pc.clipGet('d3')).kind === 'empty')
+    mode = 'ok'
+    await pc.clipSet(NASTY)
+    const copy = realCalls.at(-1)
+    check('Mac: text to the clipboard goes on pbcopy\'s stdin, never its command line', copy.file === MAC.pbcopy && copy.args.length === 0 && copy.opts.stdin === NASTY && copy.opts.env.LC_ALL === 'en_US.UTF-8')
+    mode = 'fail'
+    check('Mac: a failed picture names Screen Recording', /Screen Recording/.test(await refusal(() => pc.screenShot('d9'))))
+    {
+      const fromEditor = new PcScreen({ access, dir: path.join(H, 'pcm2'), run: ps, exec: execWithArgs, platform: 'darwin', shotEveryMs: 0, env: { __CFBundleIdentifier: 'com.microsoft.VSCode', XPC_SERVICE_NAME: 'application.com.microsoft.VSCode.1.2' } })
+      const atLogin = new PcScreen({ access, dir: path.join(H, 'pcm3'), run: ps, exec: execWithArgs, platform: 'darwin', shotEveryMs: 0, env: { XPC_SERVICE_NAME: require('../src/autostart').MAC_LABEL } })
+      const unknown = new PcScreen({ access, dir: path.join(H, 'pcm4'), run: ps, exec: execWithArgs, platform: 'darwin', shotEveryMs: 0, env: {} })
+      const said = [await refusal(() => fromEditor.screenShot('d9')), await refusal(() => atLogin.screenShot('d9')), await refusal(() => unknown.screenShot('d9'))]
+      check('Mac: started from the editor, Screen Recording is asked for that editor', /Screen Recording for Visual Studio Code \(Awaydesk was started from it\)/.test(said[0]) && !/node/.test(said[0]), said[0])
+      check('Mac: started at login by its LaunchAgent, for Awaydesk\'s node', /Screen Recording for node \(Awaydesk’s own/.test(said[1]), said[1])
+      check('Mac: not known how it started: both are named', /the editor Awaydesk was started from .* for node/.test(said[2]), said[2])
+      for (const x of [fromEditor, atLogin, unknown]) x.close()
+    }
+    check('Mac: not on Windows or a Mac: says so', /only on a Windows PC or a Mac/.test(await refusal(() => new PcScreen({ access, dir: path.join(H, 'pcl'), run: ps, platform: 'linux' }).screenList())))
+    pc.close()
+  }
+
   if (WIN) {
     console.log('the clipboard script\'s own reading of stdin, with real PowerShell (it writes the text back out, never to the clipboard)')
     const marker = path.join(H, 'marker-made')

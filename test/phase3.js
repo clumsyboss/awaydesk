@@ -96,10 +96,10 @@ async function main() {
 
   console.log('programs and folders')
   {
-    check('folder from a node_modules script', folderOf('"C:\\Program Files\\nodejs\\node.exe" Z:\\proj\\app\\node_modules\\vite\\bin\\vite.js --port 5173') === 'Z:\\proj\\app')
-    check('folder from a script file', folderOf('python.exe Z:\\tools\\studio\\serve.py 8770') === 'Z:\\tools\\studio')
-    check('forward slashes tidied', folderOf('node Z:/a/b/node_modules/x/y.js') === 'Z:\\a\\b')
-    check('no folder when there is no path', folderOf('python -m http.server 8000') === null && folderOf(null) === null)
+    check('folder from a node_modules script', folderOf('"C:\\Program Files\\nodejs\\node.exe" Z:\\proj\\app\\node_modules\\vite\\bin\\vite.js --port 5173', 'win32') === 'Z:\\proj\\app')
+    check('folder from a script file', folderOf('python.exe Z:\\tools\\studio\\serve.py 8770', 'win32') === 'Z:\\tools\\studio')
+    check('forward slashes tidied', folderOf('node Z:/a/b/node_modules/x/y.js', 'win32') === 'Z:\\a\\b')
+    check('no folder when there is no path', folderOf('python -m http.server 8000', 'win32') === null && folderOf(null) === null)
     const ns = parseNetstat('  TCP    127.0.0.1:5173     0.0.0.0:0     LISTENING       1234\r\n  TCP    [::1]:8792    [::]:0    LISTENING   55\r\n  TCP 127.0.0.1:5173 127.0.0.1:50000 ESTABLISHED 1234')
     check('netstat: listening ports only', ns.length === 2 && ns[0].port === 5173 && ns[0].pid === 1234 && ns[1].address === '::1')
     check('tasklist names', parseTasklist('"node.exe","1234","Console","1","50,000 K"').get(1234) === 'node.exe')
@@ -127,7 +127,7 @@ async function main() {
     const run = async (file, args) => { calls.push({ file, args }); return JSON.stringify(rows) }
     const probed = []
     const probe = async (port, host) => { probed.push(port + '@' + host); return port === 6000 ? false : port === 5173 ? 'My & App' : null }
-    const la = new LocalApps({ hubPorts: HUB, run, probe })
+    const la = new LocalApps({ hubPorts: HUB, run, probe, platform: 'win32' })
     const apps = await la.list()
     check('only web apps on local addresses, never the hub, RDP, Windows\' own, or short-lived ports', JSON.stringify(apps.map((a) => a.port)) === '[5173,8770,8792]', JSON.stringify(apps))
     check('program, folder, title and address', apps[0].program === 'node' && apps[0].folder === 'Z:\\p' && apps[0].title === 'My & App' && apps[0].url === 'http://localhost:5173/')
@@ -136,7 +136,7 @@ async function main() {
     await la.list()
     check('the list is kept for a few seconds', calls.length === 1)
     const fb = []
-    const la2 = new LocalApps({ hubPorts: HUB, probe: async () => null, run: async (file, args) => {
+    const la2 = new LocalApps({ hubPorts: HUB, platform: 'win32', probe: async () => null, run: async (file, args) => {
       fb.push(path.basename(file).toLowerCase())
       if (/powershell/i.test(file)) throw new Error('blocked')
       if (/netstat/i.test(file)) return args.includes('TCPv6') ? '  TCP    [::1]:8792    [::]:0    LISTENING   55' : '  TCP    127.0.0.1:5173     0.0.0.0:0     LISTENING       1234\r\n  TCP    0.0.0.0:7311     0.0.0.0:0     LISTENING       9'
@@ -144,6 +144,37 @@ async function main() {
     } })
     const apps2 = await la2.list()
     check('netstat when PowerShell fails', fb.includes('netstat.exe') && JSON.stringify(apps2.map((a) => a.port)) === '[5173,8792]' && apps2[0].program === 'node', JSON.stringify(apps2))
+    const macCalls = []
+    const LSOF = ['p501', 'cnode', 'f20', 'tIPv4', 'n127.0.0.1:5173', 'f21', 'tIPv6', 'n[::1]:5173', 'p502', 'cPython', 'f3', 'tIPv6', 'n*:8770',
+      'p503', 'cControlCenter', 'f9', 'tIPv4', 'n*:5000', 'f10', 'tIPv6', 'n*:7000', 'p504', 'cnode', 'f4', 'tIPv4', 'n127.0.0.1:7311',
+      'p505', 'cnode', 'f5', 'tIPv6', 'n[::1]:8792', 'p506', 'cpostgres', 'f6', 'tIPv4', 'n127.0.0.1:5432'].join('\n') + '\n'
+    const PSOUT = [
+      '    1     0 Mon Dec  8 09:00:00 2026 /sbin/launchd',
+      '  400     1 Tue Dec  9 10:00:00 2026 /bin/zsh -l',
+      '  501   400 Tue Dec  9 10:00:05 2026 node /Users/me/p/node_modules/.bin/vite',
+      '  502     1 Tue Dec  9 10:01:00 2026 /opt/homebrew/bin/python3 /Users/me/site/serve.py',
+      '  503     1 Mon Dec  8 09:00:10 2026 /System/Library/CoreServices/ControlCenter.app/Contents/MacOS/ControlCenter',
+      '  505     1 Tue Dec  9 10:02:00 2026 node /Users/me/q/server.mjs --port 8792',
+    ].join('\n') + '\n'
+    const la3 = new LocalApps({ hubPorts: HUB, platform: 'darwin', probe: async (port) => (port === 5173 ? 'Vite' : null), run: async (file, args, o) => {
+      macCalls.push({ file, args, o })
+      if (file === '/usr/sbin/lsof') return LSOF
+      if (file === '/bin/ps') return PSOUT
+      throw new Error('not on a Mac: ' + file)
+    } })
+    const apps3 = await la3.list()
+    check('Mac: lsof and ps by full path, in the C locale', macCalls.length === 2 && macCalls[0].args.join(' ') === '+c 0 -nP -iTCP -sTCP:LISTEN -F pctn' &&
+      macCalls[1].args.includes('pid=,ppid=,pgid=,lstart=,command=') && macCalls[1].o.env.LC_ALL === 'C' && macCalls[1].o.env.TZ === 'UTC0')
+    check('Mac: web apps on local addresses, never the Mac\'s own (AirPlay on 5000 and 7000), the hub or a database', JSON.stringify(apps3.map((a) => a.port)) === '[5173,8770,8792]', JSON.stringify(apps3))
+    check('Mac: program, folder from node_modules, title, parents', apps3[0].program === 'node' && apps3[0].folder === '/Users/me/p' && apps3[0].title === 'Vite' &&
+      apps3[0].host === '127.0.0.1' && JSON.stringify(apps3[0].parents) === '[400,1]' && /^\d+$/.test(apps3[0].started), JSON.stringify(apps3[0]))
+    check('Mac: a script\'s folder; an app on ::1 only is reached at ::1',
+      apps3[1].folder === '/Users/me/site' && apps3[1].program === 'Python' && apps3[2].host === '::1' && apps3[2].folder === '/Users/me/q')
+    const { parseLsof } = require('../src/localapps')
+    check('Mac: a socket on every address (*) is 0.0.0.0 for IPv4 and :: for IPv6', JSON.stringify(parseLsof('p1\ncx\nf1\ntIPv4\nn*:80\nf2\ntIPv6\nn*:81\n').map((r) => r.address)) === '["0.0.0.0","::"]')
+    const la4 = new LocalApps({ hubPorts: HUB, platform: 'darwin', probe: async () => null, run: async (file) => { if (file === '/usr/sbin/lsof') throw Object.assign(new Error('exit 1'), { stdout: '' }); return '' } })
+    check('Mac: nothing listening (lsof ends with 1) is an empty list', (await la4.list()).length === 0)
+    check('Mac: folderOf leaves the system\'s programs out', folderOf('/usr/bin/python3 /usr/lib/x.py', 'darwin') === null && folderOf('node', 'darwin') === null)
     const { probe: realProbe } = require('../src/localapps')
     const page = http.createServer((req, res) => res.writeHead(200, { 'Content-Type': 'text/html' }).end('<html><head><title>  Made &amp; up\n</title></head></html>'))
     await new Promise((r) => page.listen(0, '127.0.0.1', r))
@@ -195,6 +226,8 @@ async function main() {
     const sh = new Sharing({ apps, hubPorts: HUB, tailscale, identity, isDebugger: notDebugger, statePath: stateFile, now: () => now, sweepMs: 3600000 })
     let changes = 0
     sh.on('change', () => changes++)
+    const endedNotes = []
+    sh.on('ended', (e) => endedNotes.push(e))
     const r = await sh.share(APP)
     check('shared: the tailnet HTTPS address on the same port, until 2 hours on', r.phoneUrl === 'https://pc.tail.ts.net:' + APP + '/' && r.until === now + 2 * 3600 * 1000 && changes === 1, JSON.stringify(r))
     const bg = ts.find((a) => a.includes('--bg'))
@@ -242,6 +275,7 @@ async function main() {
     now += 2 * 3600 * 1000 + 1
     await sh.sweep()
     check('unused for 2 hours: stopped, Tailscale\'s entry for it turned off', !sh.get(APP) && ts.includes('serve --https=' + APP + ' off') && changes === 2)
+    check('... and it says once that the page ended by itself, so the devices can say so', JSON.stringify(endedNotes) === JSON.stringify([{ port: APP, why: 'idle' }]))
     check('nothing left written down', JSON.parse(fs.readFileSync(stateFile, 'utf8')).tailscale.length === 0)
     check('the proxy is closed', await get(proxyPort, '/').then(() => false, () => true))
     await sh.share(APP)
@@ -511,7 +545,7 @@ async function main() {
       { address: '127.0.0.1', port: 4999, pid: 21, name: 'node.exe', cmd: 'node --inspect=4999 server.js' },
     ]
     const real = { 4001: I, 4002: S, 4999: L }
-    const la = new LocalApps({ hubPorts: HUB, run: async () => JSON.stringify(rows), probe: async () => null, isDebugger: (p, host) => (p === 4999 ? Promise.resolve(false) : looksLikeDebugger(real[p], host)) })
+    const la = new LocalApps({ hubPorts: HUB, platform: 'win32', run: async () => JSON.stringify(rows), probe: async () => null, isDebugger: (p, host) => (p === 4999 ? Promise.resolve(false) : looksLikeDebugger(real[p], host)) })
     const apps = await la.list()
     check('listing: a debugger is left out (by behaviour, and by its --inspect port), the app beside it stays', JSON.stringify(apps.map((a) => a.port)) === '[4002]', JSON.stringify(apps))
     check('the app\'s process is kept (never sent to the phone)', apps[0].pid === 21)

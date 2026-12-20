@@ -228,6 +228,24 @@ async function main() {
       r.alive && r.got && r.got.reqId === 'r1' && r.got.ok === true && r.after === 200, r.why || r.failed || [r.closed, !!r.got, r.after].join())
     r = await alone(async (x) => Object.assign(await live(x, JSON.stringify({ type: 'clipSet', reqId: 'r2', text: '\u0001'.repeat(200 * 1024) }), null, 'clipSetResult'), await after(x)))
     check('a clipboard text of 200 KB written as JSON at six bytes a character gets through and is answered', r.alive && r.got && r.got.reqId === 'r2' && r.after === 200, r.why || r.failed || [r.closed, !!r.got, r.after].join())
+    r = await alone(async (x) => {
+      const opened = []
+      for (let i = 0; i < 19; i++) {
+        const ws = new WebSocket('ws://127.0.0.1:' + x.ports.local + '/ws', { headers: { Cookie: COOKIE('local', x.token), Origin: x.origin('local') } })
+        const one = { ws, hello: false, closed: false }
+        ws.on('message', (d) => { if (/"type":"hello"/.test(String(d))) one.hello = true })
+        ws.on('close', () => { one.closed = true })
+        ws.on('error', () => {})
+        opened.push(one)
+        await until(() => one.hello || one.closed, 3000)
+      }
+      await sleep(300)
+      const out = { open: opened.filter((o) => !o.closed).length, ended: opened.map((o, i) => (o.closed ? i : -1)).filter((i) => i >= 0), hellos: opened.filter((o) => o.hello).length }
+      for (const o of opened) { try { o.ws.terminate() } catch {  } }
+      return Object.assign(out, await after(x))
+    })
+    check('19 live connections of one device: every one opens, the 3 oldest are ended, 16 stay, and the Hub keeps answering',
+      r.alive && r.hellos === 19 && r.open === 16 && (r.ended || []).join() === '0,1,2' && r.after === 200, r.why || r.failed || JSON.stringify([r.open, r.ended, r.hellos, r.after]))
   }
 
   console.log('\nA pairing request with a code or ticket that is not text, while a pairing code is showing')

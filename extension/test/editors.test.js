@@ -164,8 +164,8 @@ async function main() {
     await new Promise((r) => asker.on('exit', r))
     const gone = await w.until(() => !fs.existsSync(own), 15000)
     await w.sleep(300)
-    check(JSON.stringify(name) + ': the copy stays while the program runs, and goes once it has ended' + (keepOther ? '; the folder stays for what is not ours' : ', and the folder with it'),
-      /^\d+$/.test(pid) && waiting && !!gone && (keepOther ? fs.existsSync(path.join(root, 'not ours.txt')) : !fs.existsSync(root)) && fs.existsSync(decoy),
+    check(JSON.stringify(name) + (w.MAC ? ': the copy goes' : ': the copy stays while the program runs, and goes once it has ended') + (keepOther ? '; the folder stays for what is not ours' : ', and the folder with it'),
+      /^\d+$/.test(pid) && (w.MAC || waiting) && !!gone && (keepOther ? fs.existsSync(path.join(root, 'not ours.txt')) : !fs.existsSync(root)) && fs.existsSync(decoy),
       pid + ' ' + waiting + ' ' + (fs.existsSync(root) ? fs.readdirSync(root).join(', ') : 'no folder'))
     const left = await w.until(() => !w.alive(Number(pid)), 10000)
     check(JSON.stringify(name) + ': and nothing is left running', !!left)

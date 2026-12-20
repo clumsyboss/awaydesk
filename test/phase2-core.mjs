@@ -27,6 +27,14 @@ check('a path with spaces, exactly as given (backticks, links), keeps them and i
 check('a markdown link target can be file:///, with %20 and #L12', JSON.stringify(P.parsePath('file:///c:/my%20docs/a.ts#L12')) === '{"path":"c:/my docs/a.ts","line":12,"col":null}')
 check('things that are not paths are refused', P.parsePath('https://a.b/c') === null && P.parsePath('C:') === null && P.parsePath('src/app.ts') === null && P.parsePath('Z:\\a\\b.txt ') !== null && P.parsePath('Z:\\a\\b|c') === null && P.parsePath('Z:\\a\\b\0c') === null)
 check('same file whatever the slashes and capitals; folder in words', P.samePath('Z:/Demo/a.txt', 'z:\\demo\\A.TXT') && !P.samePath('Z:/a', 'Z:/b') && P.folderOf('Z:\\one\\two\\three\\four\\f.txt') === 'two/three/four')
+check('Mac and Linux paths are found: /Users, /home, /tmp and ~/, with :line:col', found('open /Users/sam/app/main.ts:12:5 now') === '[["/Users/sam/app/main.ts",12,5]]' &&
+  found('see ~/proj/a.js, and /home/sam/b.py.') === '[["~/proj/a.js",null,null],["/home/sam/b.py",null,null]]' && found('(/tmp/x/out.log)') === '[["/tmp/x/out.log",null,null]]' &&
+  found('/Volumes/Work/My\ Docs') !== '[]' && found('/Users/sam/project/') === '[["/Users/sam/project/",null,null]]')
+check('Mac paths: web routes, slash commands, fractions, words with slashes and web addresses are not paths', found('call /api/users then /compact') === '[]' && found('and/or 1/2 12/05/2026') === '[]' &&
+  found('https://example.com/Users/a.txt and file:///Users/a.txt') === '[]' && found('abc~/x/y') === '[]' && found('~/') === '[]' && found('/Users/') === '[]' && found('x/Users/a/b') === '[]')
+check('Mac paths exactly as given: backticks with spaces, file:///, #L12; a route is not one', JSON.stringify(P.parsePath('/Users/sam/My Docs/a b.md:7')) === '{"path":"/Users/sam/My Docs/a b.md","line":7,"col":null}' &&
+  JSON.stringify(P.parsePath('file:///Users/sam/my%20docs/a.ts#L12')) === '{"path":"/Users/sam/my docs/a.ts","line":12,"col":null}' && JSON.stringify(P.parsePath('~/a.ts')) === '{"path":"~/a.ts","line":null,"col":null}' &&
+  P.parsePath('/api/users') === null && P.parsePath('~') === null && P.parsePath('/Users/a|b') === null && P.folderOf('/Users/sam/one/two/f.txt') === 'sam/one/two')
 
 console.log('core: paths in markdown')
 const html = (src, files = true) => {
@@ -60,6 +68,11 @@ r = html('Z:\\demo\\a.ts', false)
 check('with paths off the words are the same and nothing is tappable', r.out.length === 0 && r.text === 'Z:\\demo\\a.ts')
 r = html('**Z:\\demo\\b.ts** and _Z:\\demo\\c.ts_')
 check('a path inside bold or italic is found', r.out.length === 2 && r.out[0].path === 'Z:\\demo\\b.ts' && r.out[1].path === 'Z:\\demo\\c.ts', JSON.stringify(r.out))
+r = html('Look at `/Users/sam/My Docs/notes.md` and [the app](/home/sam/app.ts:40) and ~/demo/x_y.ts:3:1 and **/tmp/b.ts**.')
+check('Mac paths in backticks, a link, plain and bold each become one tappable thing', r.out.length === 4 &&
+  r.out[0].path === '/Users/sam/My Docs/notes.md' && r.out[1].path === '/home/sam/app.ts' && r.out[1].line === '40' && r.out[2].path === '~/demo/x_y.ts' && r.out[2].line === '3' && r.out[3].path === '/tmp/b.ts', JSON.stringify(r.out))
+r = html('Run `/compact`, call `/api/users`, see https://example.com/Users/a.txt and ~~gone~~ and a/b')
+check('Mac: slash commands, routes, web addresses and strike-through are left as they were', r.out.length === 0 && r.text.includes('https://example.com/Users/a.txt'), JSON.stringify(r.out))
 
 console.log('core: asking the PC for files')
 {

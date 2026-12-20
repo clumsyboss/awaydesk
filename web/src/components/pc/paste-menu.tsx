@@ -11,6 +11,7 @@ import {
 import { toast } from "@/components/ui/toast"
 import { hub } from "@/core/hub"
 import { clipboardUsable, clipUrl, pcWords } from "@/core/pc"
+import { fetchSignedIn } from "@/core/sign-in-copy"
 
 export function PasteMenu({
   onText,
@@ -46,7 +47,7 @@ export function PasteMenu({
             type: "info",
           })
       } else if (r.kind === "image") {
-        const res = await fetch(clipUrl(r.id), { cache: "no-store" })
+        const res = await fetchSignedIn(fetch, clipUrl(r.id), { cache: "no-store" })
         if (!res.ok) throw new Error("The picture is gone.")
         const blob = await res.blob()
         onImage(

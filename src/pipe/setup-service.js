@@ -40,11 +40,21 @@ function stopAt(ctx, code, text, extra) {
   return new SetupError(text, code)
 }
 
+function heldNames(dir, name) {
+  try {
+    const names = issuer.certInfo(S.readText(S.files(dir).cert)).names
+    const mine = '*.' + name.split('.')[1] + '.'
+    if (names.length === 1 && names[0] === name) return names
+    return names.length === 2 && names.includes(name) && names.every((n) => n.startsWith(mine)) ? names : null
+  } catch { return null }
+}
+
 function heldProof(dir, name, key) {
   const cert = S.readText(S.files(dir).cert)
-  if (!cert) return null
+  const names = cert ? heldNames(dir, name) : null
+  if (!names) return null
   try {
-    const info = svc.checkLeaf(cert, key, name)
+    const info = svc.checkLeaf(cert, key, names)
     return Date.now() >= info.notBefore && Date.now() < info.notAfter ? cert : null
   } catch { return null }
 }
@@ -104,7 +114,10 @@ async function setupService(ctx, flags, sw) {
   S.writeConfig(dir, config)
 
   const name = '*.' + identity.pcid + '.' + target.domain
-  const csr = await svc.makeCsr(key, name)
+  const apps = svc.appsDomainOf(info, target.domain)
+  const held = heldNames(dir, name)
+  const names = apps && held && held.includes('*.' + identity.pcid + '.' + apps) ? svc.certNames(identity.pcid, target.domain, apps) : [name]
+  const csr = await svc.makeCsr(key, names)
   let op = config.registeredAt ? 'cert' : 'register'
   let invite = flags.invite || (S.readState(dir).service || {}).pendingInvite || null
   let attempt = 0
@@ -164,7 +177,7 @@ async function setupService(ctx, flags, sw) {
   }
 
   let got
-  try { got = svc.saveReady(dir, ready, key, name, Date.now()) } catch (e) {
+  try { got = svc.saveReady(dir, ready, key, names, Date.now()) } catch (e) {
     throw stopAt(ctx, e.code || 'cert-bad', e.message + ' Nothing was changed; run npm run pipe:setup again later.', { notStopped: true })
   }
   if (!config.registeredAt) config.registeredAt = Date.now()

@@ -69,7 +69,7 @@ export type GitDiff = {
 
 export type Reply<T> =
   | ({ ok: true } & T)
-  | { ok: false; error: string; busy?: boolean; soon?: boolean }
+  | { ok: false; error: string; busy?: boolean; reason?: string }
 
 export const BUSY =
   "The PC is busy with other file requests, try again in a moment."
@@ -137,7 +137,7 @@ export function createRequests(
       reqId?: string
       ok?: boolean
       error?: string
-      soon?: boolean
+      reason?: string
     }) {
       if (!m || typeof m.reqId !== "string") return false
       const ask = asks.get(m.reqId)
@@ -153,7 +153,9 @@ export function createRequests(
             : {
                 ok: false,
                 error: m.error || "The PC couldn't do that.",
-                ...(m.soon === true ? { soon: true } : {}),
+                ...(typeof m.reason === "string" && m.reason
+                  ? { reason: m.reason }
+                  : {}),
               }
           : m) as never
       )

@@ -112,6 +112,13 @@ check('renewal sentence but the state is something else (no certificate, or a di
   view(S({ state: 'problem', problem: 'The relay refused this PC: it is blocked.' }, { lastError: { code: 'busy', at: NOW, text: SV.renewal } })).word === 'Problem')
 const lim = S({ notice: SV.limit })
 check('data allowance: the state is unchanged (On), the sentence as it came is a notice', view(lim).word === 'On' && A.notices(lim)[0] === SV.limit && A.notices(lim).length === 1)
+const DAY = SV.limit
+const marked = S({ notice: SV.limit, limitNotice: true })
+check('the PC marks the day\'s allowance, and the screen shows the PC\'s own sentence with its time, once; no "tomorrow" sentence', A.notices(marked).join('|') === SV.limit && SV.limit.includes('2:00 AM') && A.DATA_ALLOWANCE === undefined &&
+  !A.notices(marked).some((t) => /tomorrow/.test(t)) && view(marked).word === 'On')
+check('without the mark the PC\'s sentence comes as it came; the mark with no sentence says nothing; the mark is read only when it is true', A.notices(S({ notice: SV.limit }))[0] === SV.limit && A.notices(S({ notice: null, limitNotice: true })).length === 0 &&
+  S({ notice: SV.limit, limitNotice: 'yes' }).limitNotice === false && S({ notice: SV.limit, limitNotice: true }).limitNotice === true && A.parsePipe(message({ notice: SV.limit, limitNotice: true })).limitNotice === false)
+check('the allowance and the renewal sentence together: both, each once', A.notices(S({ state: 'problem', problem: SV.renewal, notice: SV.limit, limitNotice: true }, { kind: 'renewal', lastError: { code: 'busy', at: NOW, text: SV.renewal } })).join('|') === SV.renewal + '|' + DAY)
 check('data allowance while connecting and while off: the notice still shows, the state is unchanged', A.notices(S({ state: 'connecting', notice: SV.limit }))[0] === SV.limit && view(S({ state: 'connecting', notice: SV.limit })).word === 'Connecting' && A.notices(S({ on: false, state: 'off', notice: SV.limit }))[0] === SV.limit)
 check('renewal and data allowance together: both notices, each once', A.notices(S({ state: 'problem', problem: SV.renewal, notice: SV.limit }, { kind: 'renewal', lastError: { code: 'busy', at: NOW, text: SV.renewal } })).join('|') === SV.renewal + '|' + SV.limit)
 check('a sentence the PC keeps while Remote access is off is shown as a notice', A.notices(S({ on: false, state: 'off', problem: SV.renewal }))[0] === SV.renewal && A.notices(S({ on: false, state: 'off' })).length === 0)
@@ -290,6 +297,13 @@ check('an address with odd characters cannot break the page', !(await odd.respon
 const hang = await Promise.race([ask(nav(), () => new Promise(() => {})), new Promise((res) => setTimeout(() => res('still waiting'), 300))])
 check('a PC that never answers is waited for (25 s), not cut off at once', hang === 'still waiting')
 check('the service worker still has its notification handlers', typeof listeners.push === 'function' && typeof listeners.notificationclick === 'function' && typeof listeners.install === 'function')
+
+console.log('core: the second domain for shared pages (pagesSeparate)')
+const SEPARATE = 'Shared pages open under a separate domain.'
+check('pagesSeparate is read only when it is true', P({ pagesSeparate: true }).pagesSeparate === true && P().pagesSeparate === false && P({ pagesSeparate: 'yes' }).pagesSeparate === false && P({ pagesSeparate: 1 }).pagesSeparate === false)
+check('on: the small print says so, once; off (or an older PC): no line, nothing else changes', A.smallPrint(P({ pagesSeparate: true }), NOW).filter((l) => l === SEPARATE).length === 1 &&
+  !A.smallPrint(P(), NOW).includes(SEPARATE) && A.smallPrint(P({ pagesSeparate: true }), NOW).filter((l) => l !== SEPARATE).join('|') === A.smallPrint(P(), NOW).join('|'))
+check('in service mode too', A.smallPrint(S({ pagesSeparate: true }), NOW).includes(SEPARATE) && !A.smallPrint(S(), NOW).includes(SEPARATE))
 
 console.log('\n' + passed + ' passed, ' + failed + ' failed')
 process.exit(failed ? 1 : 0)

@@ -23,6 +23,9 @@ const SYSTEM32 = path.join(process.env.SystemRoot || process.env.windir || 'C:\\
 const POWERSHELL = WIN ? path.join(SYSTEM32, 'WindowsPowerShell', 'v1.0', 'powershell.exe') : 'powershell.exe'
 const TASKKILL = WIN ? path.join(SYSTEM32, 'taskkill.exe') : 'taskkill'
 const CMD = WIN ? path.join(SYSTEM32, 'cmd.exe') : 'cmd.exe'
+const MAC = { screencapture: '/usr/sbin/screencapture', sips: '/usr/bin/sips', profiler: '/usr/sbin/system_profiler', pbpaste: '/usr/bin/pbpaste',
+  pbcopy: '/usr/bin/pbcopy', osascript: '/usr/bin/osascript' }
+const MAC_TEXT_ENV = { LANG: 'en_US.UTF-8', LC_CTYPE: 'en_US.UTF-8', LC_ALL: 'en_US.UTF-8' }
 
 function writeAtomic(file, text) {
   fs.mkdirSync(path.dirname(file), { recursive: true })
@@ -100,6 +103,51 @@ function powershell(script, opts) {
     child.stdin.on('error', () => {})
     child.stdin.end(typeof o.stdin === 'string' ? Buffer.from(o.stdin, 'utf8') : undefined)
   })
+}
+
+function runFile(file, args, opts) {
+  const o = opts || {}
+  return new Promise((resolve, reject) => {
+    const child = execFile(file, args, {
+      env: Object.assign({}, process.env, o.env || {}), timeout: o.timeout || PS_TIMEOUT_MS, windowsHide: true,
+      maxBuffer: o.maxBuffer || 8 * 1024 * 1024, encoding: 'utf8',
+    }, (err, stdout, stderr) => (err ? reject(Object.assign(err, { stderr })) : resolve({ stdout, stderr })))
+    child.stdin.on('error', () => {})
+    child.stdin.end(typeof o.stdin === 'string' ? Buffer.from(o.stdin, 'utf8') : undefined)
+  })
+}
+
+const MAC_CLIP_IMAGE = 'try\n' +
+  '  set d to the clipboard as \u00ABclass PNGf\u00BB\n' +
+  'on error\n' +
+  '  return "none"\n' +
+  'end try\n' +
+  'set f to open for access (POSIX file (system attribute "HUB_PC_OUT")) with write permission\n' +
+  'try\n' +
+  '  set eof f to 0\n' +
+  '  write d to f\n' +
+  'end try\n' +
+  'close access f\n' +
+  'return "image"\n'
+
+function sipsSize(out) {
+  const w = /pixelWidth:\s*(\d+)/.exec(String(out || ''))
+  const h = /pixelHeight:\s*(\d+)/.exec(String(out || ''))
+  return { width: w ? Number(w[1]) : 0, height: h ? Number(h[1]) : 0 }
+}
+
+function macScreens(json) {
+  let j
+  try { j = JSON.parse(String(json || '')) } catch { return [] }
+  const list = []
+  for (const gpu of (j && Array.isArray(j.SPDisplaysDataType) ? j.SPDisplaysDataType : [])) {
+    for (const d of (gpu && Array.isArray(gpu.spdisplays_ndrvs) ? gpu.spdisplays_ndrvs : [])) {
+      const m = /(\d+)\s*x\s*(\d+)/.exec(String(d._spdisplays_pixels || d._spdisplays_resolution || d.spdisplays_resolution || ''))
+      list.push({ width: m ? Number(m[1]) : 0, height: m ? Number(m[2]) : 0, primary: d.spdisplays_main === 'spdisplays_yes' })
+    }
+  }
+  list.sort((a, b) => (b.primary ? 1 : 0) - (a.primary ? 1 : 0))
+  return list.map((s, i) => Object.assign({ id: String(i + 1) }, s))
 }
 
 const DPI = "Add-Type -MemberDefinition '[DllImport(\"user32.dll\")] public static extern bool SetProcessDPIAware(); " +
@@ -194,11 +242,29 @@ class Pictures {
   close() { clearInterval(this.timer); for (const p of this.items.values()) this.drop(p.file); this.items.clear() }
 }
 
+const MAC_EDITORS = {
+  'com.microsoft.VSCode': 'Visual Studio Code', 'com.microsoft.VSCodeInsiders': 'Visual Studio Code - Insiders',
+  'com.todesktop.230313mzl4w4u92': 'Cursor', 'com.exafunction.windsurf': 'Windsurf', 'com.vscodium': 'VSCodium',
+}
+const MAC_LAUNCH_AGENT = 'com.awaydeskapp.hub'
+
+function screenApp(env) {
+  const e = env || {}
+  if (e.XPC_SERVICE_NAME === MAC_LAUNCH_AGENT) return 'node (Awaydesk’s own, as it started when you logged in)'
+  const name = MAC_EDITORS[e.__CFBundleIdentifier]
+  if (name) return name + ' (Awaydesk was started from it)'
+  return 'the editor Awaydesk was started from (Visual Studio Code, Cursor...) or, after you logged in again, for node'
+}
+
 class PcScreen {
   constructor(o) {
     this.access = o.access
     this.run = o.run || powershell
-    this.windows = o.windows != null ? o.windows : WIN
+    this.platform = o.windows === true ? 'win32' : o.platform || (o.windows === false ? 'none' : process.platform)
+    this.windows = this.platform === 'win32'
+    this.mac = this.platform === 'darwin'
+    this.env = o.env || process.env
+    this.exec = o.exec || runFile
     this.pictures = new Pictures(o.dir, { keepMs: o.keepMs, max: o.keepPictures })
     this.everyMs = o.shotEveryMs != null ? o.shotEveryMs : SHOT_EVERY_MS
     this.clipEveryMs = o.clipEveryMs != null ? o.clipEveryMs : CLIP_EVERY_MS
@@ -209,7 +275,7 @@ class PcScreen {
   }
   need(k, via) {
     if (!this.access.on(k, via)) throw new PcError(OFF)
-    if (!this.windows) throw new PcError('This works only on a Windows PC.')
+    if (!this.windows && !this.mac) throw new PcError('This works only on a Windows PC or a Mac.')
   }
   async once(which, fn) {
     if (this.busy[which]) throw new PcError('The PC is busy with the last one. Try again in a moment.')
@@ -225,8 +291,13 @@ class PcScreen {
     this.need('screen')
     let list
     try {
+      if (this.mac) {
+        list = macScreens((await this.exec(MAC.profiler, ['SPDisplaysDataType', '-json'], { timeout: 20000 })).stdout)
+        if (!list.length) list = [{ id: '1', width: 0, height: 0, primary: true }]
+      } else {
       const r = await this.run(SCREEN_LIST, { timeout: PS_TIMEOUT_MS })
       list = JSON.parse(String(r.stdout).trim())
+      }
     } catch { throw new PcError('Couldn’t list the PC’s screens.') }
     if (!Array.isArray(list)) list = [list]
     const screens = list.filter((s) => s && /^\d{1,2}$/.test(String(s.id))).map((s) => ({
@@ -247,12 +318,16 @@ class PcScreen {
       const { id, p } = this.pictures.make('screen')
       let out
       try {
+        if (this.mac) out = await this.macShot(which, p.file)
+        else {
         const r = await this.run(SCREEN_SHOT, { env: { HUB_PC_SCREEN: which, HUB_PC_OUT: p.file }, timeout: PS_TIMEOUT_MS })
         out = JSON.parse(String(r.stdout).trim())
+        }
         if (!fs.statSync(p.file).isFile()) throw new Error('no picture')
       } catch {
         this.pictures.drop(p.file)
-        throw new PcError('Couldn’t take a picture of the screen. The PC may be locked, or showing a security prompt.')
+        throw new PcError(this.mac ? 'Couldn’t take a picture of the screen. On the Mac, allow Screen Recording for ' + screenApp(this.env) + ' in System Settings, Privacy & Security.'
+          : 'Couldn’t take a picture of the screen. The PC may be locked, or showing a security prompt.')
       }
       if (!this.access.on('screen')) { this.pictures.drop(p.file); throw new PcError(OFF) }
       p.at = Date.now()
@@ -276,8 +351,11 @@ class PcScreen {
       const { id, p } = this.pictures.make('clip')
       let out
       try {
+        if (this.mac) out = await this.macClipGet(p.file)
+        else {
         const r = await this.run(CLIP_GET, { env: { HUB_PC_OUT: p.file }, timeout: PS_TIMEOUT_MS })
         out = JSON.parse(String(r.stdout).trim())
+        }
       } catch {
         this.pictures.drop(p.file)
         throw new PcError('Couldn’t read the PC’s clipboard. A very large picture on it may take too long.')
@@ -310,13 +388,40 @@ class PcScreen {
     if (typeof text !== 'string' || !text) throw new PcError('There’s nothing to copy.')
     if (Buffer.byteLength(text, 'utf8') > CLIP_SET_MAX) throw new PcError('That’s too long to copy to the PC (the most is 200 KB).')
     return this.once('clip', async () => {
-      try { await this.run(CLIP_SET, { stdin: text, timeout: PS_TIMEOUT_MS }) } catch { throw new PcError('Couldn’t copy it to the PC’s clipboard.') }
+      try {
+        if (this.mac) await this.exec(MAC.pbcopy, [], { stdin: text, env: MAC_TEXT_ENV, timeout: PS_TIMEOUT_MS })
+        else await this.run(CLIP_SET, { stdin: text, timeout: PS_TIMEOUT_MS })
+      } catch { throw new PcError('Couldn’t copy it to the PC’s clipboard.') }
       return {}
     })
+  }
+
+  async macShot(which, file) {
+    const args = ['-x', '-t', 'png']
+    if (which !== 'all') args.push('-D', which)
+    await this.exec(MAC.screencapture, args.concat([file]), { timeout: PS_TIMEOUT_MS })
+    let size = sipsSize((await this.exec(MAC.sips, ['-g', 'pixelWidth', '-g', 'pixelHeight', file], { timeout: PS_TIMEOUT_MS })).stdout)
+    if (Math.max(size.width, size.height) > MAX_SIDE) {
+      await this.exec(MAC.sips, ['-Z', String(MAX_SIDE), file], { timeout: PS_TIMEOUT_MS })
+      size = sipsSize((await this.exec(MAC.sips, ['-g', 'pixelWidth', '-g', 'pixelHeight', file], { timeout: PS_TIMEOUT_MS })).stdout)
+    }
+    return { width: size.width, height: size.height, black: false }
+  }
+
+  async macClipGet(file) {
+    const img = await this.exec(MAC.osascript, ['-'], { stdin: MAC_CLIP_IMAGE, env: { HUB_PC_OUT: file }, timeout: PS_TIMEOUT_MS })
+    if (String(img.stdout).trim() === 'image') {
+      const size = sipsSize((await this.exec(MAC.sips, ['-g', 'pixelWidth', '-g', 'pixelHeight', file], { timeout: PS_TIMEOUT_MS })).stdout)
+      return { kind: 'image', width: size.width, height: size.height }
+    }
+    const t = await this.exec(MAC.pbpaste, [], { env: MAC_TEXT_ENV, timeout: PS_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024 })
+    const buf = Buffer.from(String(t.stdout || ''), 'utf8')
+    if (!buf.length) return { kind: 'empty' }
+    return { kind: 'text', b64: buf.toString('base64'), cut: false }
   }
 
   close() { this.pictures.close() }
 }
 
-module.exports = { PcAccess, PcScreen, PcError, Pictures, powershell, writeAtomic, OFF, PIPE_ONLY_OFF, DEFAULTS, CLIP_MAX, CLIP_SET_MAX, CLIP_IMAGE_MAX, KEEP_PICTURES, MAX_SIDE,
+module.exports = { PcAccess, PcScreen, PcError, Pictures, powershell, runFile, macScreens, screenApp, sipsSize, MAC, MAC_CLIP_IMAGE, writeAtomic, OFF, PIPE_ONLY_OFF, DEFAULTS, CLIP_MAX, CLIP_SET_MAX, CLIP_IMAGE_MAX, KEEP_PICTURES, MAX_SIDE,
   POWERSHELL, TASKKILL, CMD, SYSTEM32, SCRIPTS: { SCREEN_LIST, SCREEN_SHOT, CLIP_GET, CLIP_SET, CLIP_SET_READ } }

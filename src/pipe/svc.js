@@ -62,6 +62,19 @@ function infoShape(j) {
   return j
 }
 
+const HOST_RE = /^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$/
+function appsDomainOf(info, domain) {
+  const a = info && typeof info === 'object' ? info.appsDomain : null
+  if (typeof a !== 'string' || !HOST_RE.test(a) || typeof domain !== 'string') return null
+  if (a === domain || a.endsWith('.' + domain) || domain.endsWith('.' + a)) return null
+  const tail = (d) => d.split('.').slice(-2).join('.')
+  if (tail(a) === tail(domain)) return null
+  const caa = info.caa && info.caa.apps
+  return Array.isArray(caa) && caa.length && caa.every((x) => typeof x === 'string') ? a : null
+}
+
+const certNames = (pcid, domain, apps) => ['*.' + pcid + '.' + domain].concat(apps ? ['*.' + pcid + '.' + apps] : [])
+
 function caaWantFromInfo(domain, pcid, info) {
   return Object.assign({ [domain]: info.caa['@'].map(parseCaa), ['relay.' + domain]: info.caa.relay.map(parseCaa) }, caaNone(domain, pcid))
 }
@@ -188,17 +201,20 @@ function classify(op, status, j) {
   return { kind: 'wait', code: 'bad-answer', own: true }
 }
 
-async function makeCsr(keyPem, name) {
-  const [, csr] = await acme.crypto.createCsr({ altNames: [name] }, keyPem)
+async function makeCsr(keyPem, names) {
+  const [, csr] = await acme.crypto.createCsr({ altNames: [].concat(names) }, keyPem)
   return String(csr)
 }
 
 const spki = (k) => crypto.createPublicKey(k).export({ format: 'der', type: 'spki' }).toString('base64')
 
-function checkLeaf(certPem, keyPem, name) {
+function checkLeaf(certPem, keyPem, names) {
   let info
   try { info = issuer.certInfo(certPem) } catch { throw new SvcError('cert-bad', 'The certificate from the issuer can’t be read.') }
-  if (info.names.length !== 1 || info.names[0] !== name) throw new SvcError('cert-bad', 'The certificate from the issuer is not for exactly ' + name + '.')
+  const want = [].concat(names)
+  if (info.names.length !== want.length || new Set(info.names).size !== want.length || !want.every((n) => info.names.includes(n))) {
+    throw new SvcError('cert-bad', 'The certificate from the issuer is not for exactly ' + want.join(' and ') + '.')
+  }
   if (spki(acme.crypto.splitPemChain(certPem)[0]) !== spki(keyPem)) throw new SvcError('cert-bad', 'The certificate from the issuer does not hold this PC’s key.')
   return info
 }
@@ -286,6 +302,6 @@ function renewalLine(x) {
 }
 
 module.exports = {
-  BUILT_IN, serviceTarget, IssuerClient, SvcError, classify, signBody, signedText, infoShape, caaWantFromInfo,
+  BUILT_IN, serviceTarget, IssuerClient, SvcError, classify, signBody, signedText, infoShape, caaWantFromInfo, appsDomainOf, certNames,
   pollMs, timerMs, makeCsr, checkLeaf, proveChain, TEST_ROOTS, endedLine, certRefusedLine, saveReady, savePass, readPass, passFile, sentence, nextUtcDay, QUEUED, FINISHED, b64ok, OWN_BACKOFF_MS, DAY, HOUR, MIN,
 }

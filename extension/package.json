@@ -1,8 +1,8 @@
 {
   "name": "awaydesk",
   "displayName": "Awaydesk: Remote AI Hub",
-  "description": "Use your Claude Code chats on your PC from your phone, tablet or laptop. Windows, free, no sign-up. Not affiliated with Anthropic.",
-  "version": "0.2.1",
+  "description": "Use your Claude Code chats on your PC from your phone, tablet or laptop. Windows and macOS, free, no sign-up. Not affiliated with Anthropic.",
+  "version": "0.3.0",
   "publisher": "clumsyboss",
   "private": true,
   "license": "MIT",

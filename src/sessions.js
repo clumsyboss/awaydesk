@@ -94,7 +94,7 @@ class Session extends EventEmitter {
     return {
       id: this.id, title: this.title, cwd: this.cwd, model: this.model, mode: this.mode, status: this.status, account: this.account,
       claudeId: this.claudeId, createdAt: this.createdAt, updatedAt: this.updatedAt,
-      waiting: this.pending.size,
+      asking: this.pending.size,
     }
   }
 
@@ -315,6 +315,7 @@ class Hub extends EventEmitter {
     }
     this.extraDirs = (opts && opts.extraDirs) || []
     this.claude = (opts && opts.claude) || (() => claudebin.find())
+    this.platform = (opts && opts.platform) || process.platform
   }
 
   claudeProgram() { return this.claude() }
@@ -357,6 +358,10 @@ class Hub extends EventEmitter {
     delete env.CLAUDE_CONFIG_DIR
     delete env.CLAUDE_SECURESTORAGE_CONFIG_DIR
     delete env.CLAUDE_CODE_ENTRYPOINT
+    if (this.platform === 'darwin') {
+      const k = Object.keys(env).find((x) => x.toUpperCase() === 'PATH') || 'PATH'
+      env[k] = require('./actions').macPath(env[k], '/opt/homebrew/bin')
+    }
     const r = this.resolve(account, { strict, pinned })
     if (!r.account) return { env, account: null, pinning: null, fallback: r.fallback }
     env.CLAUDE_SECURESTORAGE_CONFIG_DIR = r.pinning.dir

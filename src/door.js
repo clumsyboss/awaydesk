@@ -10,6 +10,8 @@ const LIMITS = {
   newConnections48: { max: 120, ms: MINUTE },
   unsigned: { max: 60, ms: MINUTE },
   pairPerAddress: { max: 10, ms: 10 * MINUTE },
+  ticketsPerAddress: { max: 10, ms: 10 * MINUTE },
+  resumePerAddress: { max: 10, ms: 10 * MINUTE },
   pairTotal: { max: 30, ms: 60 * MINUTE },
   pairPauseMs: 15 * MINUTE,
   pairNoticeMs: 24 * 60 * MINUTE,
@@ -87,6 +89,8 @@ class Door {
     this.newConns48 = w(this.limits.newConnections48)
     this.unsigned = w(this.limits.unsigned)
     this.pairAddr = w(this.limits.pairPerAddress)
+    this.ticketAddr = w(this.limits.ticketsPerAddress)
+    this.resumeAddr = w(this.limits.resumePerAddress)
     this.pairAll = w(this.limits.pairTotal)
     this.upgrades = w(this.limits.failedUpgrades)
     this.signed = new Map()
@@ -160,6 +164,10 @@ class Door {
   }
 
   pairPaused() { return this.now() < this.pausedUntil }
+
+  ticketFailed(address) { return this.ticketAddr.take(addressKey(address)) }
+
+  resumeFailed(address) { return this.resumeAddr.take(addressKey(address)) }
 
   upgradesAllowed(address) { return !this.upgrades.full(addressKey(address)) }
 

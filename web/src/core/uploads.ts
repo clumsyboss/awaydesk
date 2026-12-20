@@ -1,3 +1,4 @@
+import { signInCopy, type SignInCopy } from "./sign-in-copy"
 import type { Attachment } from "./types"
 
 const MAX_EDGE = 1568
@@ -65,7 +66,28 @@ export async function prepare(
   }
 }
 
-export function upload(
+class NotSignedIn extends Error {}
+
+export async function upload(
+  p: { blob: Blob; name: string; type: string },
+  onProgress: (fraction: number) => void,
+  copy: Pick<SignInCopy, "ensureCookie"> = signInCopy
+): Promise<Attachment> {
+  try {
+    return await sendOnce(p, onProgress)
+  } catch (e) {
+    if (!(e instanceof NotSignedIn)) throw e
+    const r = await copy.ensureCookie({ again: true })
+    if (r !== "ok" && r !== "restored") throw new Error("Couldn't send it", { cause: e })
+    try {
+      return await sendOnce(p, onProgress)
+    } catch (again) {
+      throw again instanceof NotSignedIn ? new Error("Couldn't send it", { cause: again }) : again
+    }
+  }
+}
+
+function sendOnce(
   p: { blob: Blob; name: string; type: string },
   onProgress: (fraction: number) => void
 ): Promise<Attachment> {
@@ -77,6 +99,7 @@ export function upload(
       e.lengthComputable && onProgress(e.loaded / e.total)
     xhr.onload = () => {
       if (xhr.status === 200) resolve(JSON.parse(xhr.responseText))
+      else if (xhr.status === 401 || xhr.status === 403) reject(new NotSignedIn("Couldn't send it"))
       else
         reject(
           new Error(

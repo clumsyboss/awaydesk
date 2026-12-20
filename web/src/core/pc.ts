@@ -1,3 +1,4 @@
+import { isTime } from "./format"
 import type { Reply, Requests } from "./files"
 import type { Via } from "./pairing"
 
@@ -119,7 +120,7 @@ export const screenUrl = (id: string) => "/screen/" + encodeURIComponent(id) + "
 export const clipUrl = (id: string) => "/clip/" + encodeURIComponent(id) + ".png"
 
 export function takenAtLabel(at: number | undefined, now = Date.now()) {
-  if (!at) return "Taken just now"
+  if (!at || !isTime(at)) return "Taken just now"
   const time = new Date(at).toLocaleTimeString([], {
     hour: "2-digit",
     minute: "2-digit",

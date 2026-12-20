@@ -34,7 +34,7 @@ function holdMessages(re) {
 async function main() {
   console.log('-- the manifest --')
   check('publisher clumsyboss, name awaydesk, display name and version as decided', pkg.publisher === 'clumsyboss' && pkg.name === 'awaydesk' &&
-    pkg.displayName === 'Awaydesk: Remote AI Hub' && pkg.version === '0.2.1')
+    pkg.displayName === 'Awaydesk: Remote AI Hub' && pkg.version === '0.3.0')
   check('runs on the Windows side (extensionKind ui) and starts with onStartupFinished', JSON.stringify(pkg.extensionKind) === '["ui"]' &&
     JSON.stringify(pkg.activationEvents) === '["onStartupFinished"]' && pkg.main === './extension.js')
   const ids = pkg.contributes.commands.map((c) => c.command)
@@ -44,7 +44,7 @@ async function main() {
   const palette = pkg.contributes.menus.commandPalette
   check('awaydesk.pair is titled Remote access, the hidden command stays out of the palette, and there is no probe', pkg.contributes.commands.find((c) => c.command === 'awaydesk.pair').title === 'Remote access' &&
     palette.some((m) => m.command === 'awaydesk.remoteAccess' && m.when === 'false') && !pkg.contributes.commands.some((c) => /probe/i.test(c.command)))
-  check('the store line, the keywords (no phone alone) and the public repository', pkg.description === 'Use your Claude Code chats on your PC from your phone, tablet or laptop. Windows, free, no sign-up. Not affiliated with Anthropic.' &&
+  check('the store line, the keywords (no phone alone) and the public repository', pkg.description === 'Use your Claude Code chats on your PC from your phone, tablet or laptop. Windows and macOS, free, no sign-up. Not affiliated with Anthropic.' &&
     !pkg.keywords.includes('phone') && pkg.keywords.includes('remote access') && /\/awaydesk\.git$/.test(pkg.repository.url) && pkg.extensionDependencies.includes(SWITCHER))
 
   console.log('-- first start of a new install, no Switcher to answer --')
@@ -57,7 +57,7 @@ async function main() {
   check('every command in the manifest is registered', ids.every((id) => typeof fake.commands[id] === 'function'), ids.filter((id) => !fake.commands[id]).join())
   check('the first start says once that the Switcher is turned off or not installed (not "too old"), and the open is not marked done', fake.said(/^Remote access is set up from Switcher for Claude Code, which is turned off or not installed here\./).length === 1 &&
     fake.said(/too old/).length === 0 && !fake.shared.get(OPENED) && fake.shared.get(TOLD) === true && w1.ext._test.switcherKind() === 'off', JSON.stringify(fake.messages))
-  check('the status bar item shows, because Remote access needs the person, and a click opens the pop-up', item.shown && item.text === '$(warning) Remote access' && item.command === 'awaydesk.pair' && /turned off or not installed/.test(item.tooltip))
+  check('the status bar item shows, because Remote access needs the person, and a click opens the pop-up', item.shown && item.text === '$(warning) Remote access: needs the Switcher' && item.command === 'awaydesk.pair' && /turned off or not installed/.test(item.tooltip))
   fake.clear()
   const r0 = await fake.commands['awaydesk.pair']()
   await w1.ext._test.prompt()
@@ -74,7 +74,7 @@ async function main() {
   console.log('-- not set up: Show status and the commands answer --')
   fake.clear()
   await fake.commands['awaydesk.showStatus']()
-  check('Show status says it is not set up and the Hub is not running', /Awaydesk is not set up on this PC yet\. Awaydesk: Remote access sets it up\./.test(lastOut()) && /The Hub: not running\./.test(lastOut()) &&
+  check('Show status says it is not set up (once) and the Hub is not running', /Not set up yet: Awaydesk: Remote access sets it up\./.test(lastOut()) && lastOut().split('Remote access sets it up').length === 2 && /The Hub: not running\./.test(lastOut()) &&
     fake.outputs[fake.outputs.length - 1].shown > 0, lastOut())
   fake.clear()
   await fake.commands['awaydesk.stop']()
@@ -153,10 +153,10 @@ async function main() {
   check('the PC is set up by the engine, and the pop-up is not asked to open by it', sr.result === 'done' && sw2.opens().length === 1)
   await fake.commands['awaydesk.showStatus']()
   const s = lastOut()
-  check('Show status: the Hub running, its version, folder, Node, data folder, ports', /The Hub: running, version 0\.2\.1, since .*, process \d+\./.test(s) && s.includes('Its folder: ' + path.join(w.ROOT, '0.1.0', 'hub')) &&
+  check('Show status: the Hub running, its version, folder, Node, data folder, ports', /The Hub: running, version 0\.3\.0, since .*, process \d+\./.test(s) && s.includes('Its folder: ' + path.join(w.ROOT, '0.1.0', 'hub')) &&
     s.includes('Node: v') && s.includes('Data folder: ' + w.DATA) && s.includes('Ports: ' + w.PORT + ' on this PC, ' + w.PROXY + ' for HTTPS through Tailscale.'), s)
   check('Show status: Claude Code, hooks, start with Windows, and Remote access not set up yet (no "phone")', /Claude Code: not found\. .+/.test(s) && /Hooks in Claude Code's settings: yes/.test(s) &&
-    /Starts with Windows: yes\./.test(s) && /Remote access: not set up yet\./.test(s) && /Awaydesk is set up: the copy in use is version 0\.1\.0/.test(s) && !/phone/i.test(s))
+    (w.MAC ? /Starts when you log in to this Mac: yes\./ : /Starts with Windows: yes\./).test(s) && /Remote access: not set up yet\./.test(s) && /Awaydesk is set up: the copy in use is version 0\.1\.0/.test(s) && !/phone/i.test(s))
   check('nothing secret in what Show status writes', !s.includes(w.secret()))
   await w5.ext._test.controller().poke()
   const bi = w5.ext._test.item()
@@ -195,7 +195,7 @@ async function main() {
   const sp = await fake.commands['awaydesk.stop']()
   check('Stop on a disabled PC says it is disabled and how to turn it on', sp.result === 'not-running' && fake.said(/^Awaydesk is disabled, so the Awaydesk Hub isn't running\. Turn it on again from Remote access\.$/).length === 1)
   await fake.commands['awaydesk.showStatus']()
-  check('Show status says it is disabled, with no hint to run Start', /Awaydesk is disabled\. Turn it on again from Remote access \(Awaydesk: Remote access\)\./.test(lastOut()) && /The Hub: not running\.$/m.test(lastOut()), lastOut())
+  check('Show status says it is disabled, with no hint to run Start', /^\s*Awaydesk is disabled\.\n\s*Awaydesk is set up: .*\n\s*Turn it on again from Remote access \(Awaydesk: Remote access\)\./m.test(lastOut()) && /The Hub: not running\.$/m.test(lastOut()), lastOut())
   await fake.commands['awaydesk.openLog']()
   check('Open log still opens the log', fake.opened[fake.opened.length - 1] === path.join(w.DATA, 'hub.log'))
   check('nothing was started, nothing is on', !(await w.busy()) && !w.shortcut())
@@ -224,8 +224,20 @@ async function main() {
     shows({ problem: { kind: 'notRunning', starting: true } }) === null && summary.bar({ state: st0({ stage: 'new' }), setUp: false, switcher: 'fine' }) === null && summary.bar({ state: null, setUp: false, switcher: 'fine' }) === null)
   check('disabled or being disabled: hidden, even with a problem or an old Switcher', shows({ stage: 'disabled', problem: { kind: 'service', text: 'x' } }, { switcher: 'old' }) === null && shows({ stage: 'disabling' }) === null)
   const kinds = [{ kind: 'unreachable' }, { kind: 'refused', retryAt: 1 }, { kind: 'notRunning' }, { kind: 'service', text: 'The clock is wrong.' }]
-  check('each problem shows, and a click opens the pop-up', kinds.every((p) => { const b = shows({ problem: p }); return b && b.command === 'awaydesk.pair' && b.text === '$(warning) Remote access' }) &&
+  check('each problem shows, and a click opens the pop-up', kinds.every((p) => { const b = shows({ problem: p }); return b && b.command === 'awaydesk.pair' && b.text.startsWith('$(warning) Remote access: ') }) &&
     /The clock is wrong\./.test(shows({ problem: kinds[3] }).tooltip))
+  check('the item names the cause in a few words', kinds.map((p) => shows({ problem: p }).text.slice('$(warning) Remote access: '.length)).join('|') === 'can\'t connect|no slot today|not running|has a problem' &&
+    shows({}, { switcher: 'old' }).text === '$(warning) Remote access: needs a Switcher update' && shows({}, { switcher: 'off' }).text === '$(warning) Remote access: needs the Switcher' &&
+    summary.bar({ state: st0({ stage: 'new' }), setUp: true, switcher: 'fine' }).text === '$(warning) Remote access: setup not finished')
+  console.log('-- "Show status" starts with the answer --')
+  const fine = { setUp: true, record: { version: '0.3.0', hub: 'h' }, probe: { state: 'running', status: { hub: { version: '0.3.0', folder: 'f', node: 'n', nodeVersion: 'v', data: 'd', port: 1, proxyPort: 2, pid: 3, startedAt: 1 }, claude: { found: true, version: '2', source: 'standalone', path: 'p' }, hooks: { installed: true }, signIn: { on: true }, phone: { setUp: true, on: true, state: 'on' } } }, data: 'd', switcher: 'fine' }
+  const first = (patch) => summary.lines(Object.assign({}, fine, patch))[0]
+  check('everything fine: "Everything is working." first, the technical lines after', first({}) === 'Everything is working.' && summary.lines(fine).length > 5 && summary.answer(fine) === 'Everything is working.')
+  check('each cause: "Needs attention: <reason>" first', first({ probe: { state: 'none' } }) === 'Needs attention: the Hub is not running.' && first({ switcher: 'old' }) === 'Needs attention: Remote access: needs a Switcher update. Remote access needs a newer Switcher for Claude Code.' &&
+    first({ probe: { state: 'other' } }) === 'Needs attention: another program is using the Hub\'s port.' && /^Needs attention: Claude Code was not found/.test(first({ probe: { state: 'running', status: Object.assign({}, fine.probe.status, { claude: { found: false } }) } })) &&
+    first({ probe: { state: 'running', status: Object.assign({}, fine.probe.status, { phone: { setUp: true, on: true, state: 'problem', problem: 'x' } }) } }) === 'Needs attention: Remote access: has a problem. x.')
+  check('not set up, and disabled: said as they are', first({ setUp: false }) === 'Not set up yet: Awaydesk: Remote access sets it up.' && first({ record: { version: '1', hub: 'h', disabled: { finished: true } } }) === 'Awaydesk is disabled.' &&
+    first({ record: { version: '1', hub: 'h', disabled: { finished: false } } }) === 'Needs attention: Disable Awaydesk did not finish; run it again.')
   check('a setup left unfinished shows; an old or missing Switcher shows even with nothing else wrong', /not finished setting up/.test(summary.bar({ state: st0({ stage: 'new' }), setUp: true, switcher: 'fine' }).tooltip) &&
     /newer Switcher/.test(shows({}, { switcher: 'old' }).tooltip) && /turned off or not installed/.test(shows({}, { switcher: 'off' }).tooltip))
   const words = [].concat(Object.values(summary.bar({ state: st0({ stage: 'new' }), setUp: true, switcher: 'fine' })), kinds.map((p) => shows({ problem: p }).tooltip), summary.DISABLED).join(' ')

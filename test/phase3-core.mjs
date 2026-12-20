@@ -71,15 +71,25 @@ console.log('core: asking the hub about local pages')
   check('a snapshot answer gives its id and size, and the picture address', rsn.ok && rsn.height === 915 && A.snapshotUrl(rsn.id) === '/snapshot/abc.png' && A.snapshotUrl('a/b') === '/snapshot/a%2Fb.png')
   void onPc
   void file
-  const soonList = api.list()
-  const soonShare = api.share(5173)
+  const OLD_RELAY = 'Opening pages from this PC through Remote access needs an update of the Awaydesk (beta) service.'
+  const FULL = 'Up to 8 pages can be shared through Remote access at once. Stop sharing one first.'
+  const NOT_NOW = "The page couldn't be shared just now. Try again in a minute."
+  const refList = api.list()
+  const refShare = api.share(5173)
+  const refLink = api.openLink('http://localhost:5173/a')
   const plain = api.openLink('http://localhost:5173/a')
-  const n0 = sent.length - 3
-  requests.receive({ type: 'localAppsResult', reqId: sent[n0].reqId, ok: false, soon: true, error: 'Opening apps from this PC through Remote access is coming soon.' })
-  requests.receive({ type: 'shareAppResult', reqId: sent[n0 + 1].reqId, ok: false, soon: true, error: 'Opening apps from this PC through Remote access is coming soon.' })
-  requests.receive({ type: 'openLinkResult', reqId: sent[n0 + 2].reqId, ok: false, error: 'That page is not running.' })
-  const [sl, ss, sp] = [await soonList, await soonShare, await plain]
-  check('the hub\'s "soon" mark reaches the asker with its sentence; a plain failure has no mark', !sl.ok && sl.soon === true && sl.error === 'Opening apps from this PC through Remote access is coming soon.' && !ss.ok && ss.soon === true && !sp.ok && sp.soon === undefined)
+  const n0 = sent.length - 4
+  requests.receive({ type: 'localAppsResult', reqId: sent[n0].reqId, ok: false, reason: 'old-relay', error: OLD_RELAY })
+  requests.receive({ type: 'shareAppResult', reqId: sent[n0 + 1].reqId, ok: false, reason: 'full', error: FULL })
+  requests.receive({ type: 'openLinkResult', reqId: sent[n0 + 2].reqId, ok: false, reason: 'not-now', error: NOT_NOW })
+  requests.receive({ type: 'openLinkResult', reqId: sent[n0 + 3].reqId, ok: false, error: 'That page is not running.' })
+  const [rl1, rs1, rk1, sp] = [await refList, await refShare, await refLink, await plain]
+  check('the hub\'s reason reaches the asker with its sentence; a plain failure carries none', !rl1.ok && rl1.reason === 'old-relay' && rl1.error === OLD_RELAY && !rs1.ok && rs1.reason === 'full' && rs1.error === FULL &&
+    !rk1.ok && rk1.reason === 'not-now' && rk1.error === NOT_NOW && !sp.ok && sp.reason === undefined && sp.error === 'That page is not running.')
+  const stale = api.share(5173)
+  requests.receive({ type: 'shareAppResult', reqId: sent[sent.length - 1].reqId, ok: false, soon: true, error: 'x' })
+  const st = await stale
+  check('the old "coming soon" mark is not passed on any more, and a reason that is not text is dropped', !st.ok && st.soon === undefined && st.reason === undefined)
 }
 
 console.log('core: sharing state')
@@ -89,6 +99,12 @@ console.log('core: sharing state')
   const apps = [{ port: 5173, shared: null }, { port: 3000, shared: { phoneUrl: 'old', since: 0, until: 0 } }]
   const now = A.withSharing(apps, shared)
   check('the pushed sharing wins over what the list said', now[0].shared.phoneUrl === 'https://x:5173/' && now[1].shared.phoneUrl === 'https://x:3000/' && A.withSharing(apps, [])[1].shared === null && A.withSharing(apps, null) === apps)
+  const pushed = A.sharedFrom([{ port: 5173, phoneUrl: null, pipe: true, since: 1, until: 9 }, { port: 3000, phoneUrl: 'https://x:3000/', pipe: true, since: 2, until: 8 }, { port: 4000, phoneUrl: null, since: 3, until: 7 }, { port: 4100, phoneUrl: null, pipe: false }])
+  check('a page shared only through Remote access (no Tailscale address, "pipe" set) is kept; one with neither is dropped', pushed.length === 2 && pushed[0].port === 5173 && pushed[0].phoneUrl === null && pushed[0].pipe === true && pushed[0].until === 9 &&
+    pushed[1].phoneUrl === 'https://x:3000/' && pushed[1].pipe === true)
+  const merged = A.withSharing([{ port: 5173, shared: null }, { port: 3000, shared: null }], pushed)
+  check('the card of such a page is shared, and keeps the "pipe" mark and the missing address', merged[0].shared.phoneUrl === null && merged[0].shared.pipe === true && merged[0].shared.until === 9 && merged[1].shared.pipe === true &&
+    A.withSharing([{ port: 5173, shared: null }], shared)[0].shared.pipe === undefined)
   check('an app is named by its title, else by its port', A.appName({ title: ' Shop ', port: 1 }) === 'Shop' && A.appName({ title: null, port: 8770 }) === 'Page on port 8770' && A.appName({ title: '  ', port: 2 }) === 'Page on port 2')
   const g = A.groupApps([{ port: 9, title: null }, { port: 5, title: 'B' }, { port: 3, title: '  ' }, { port: 2, title: 'A' }])
   check('apps with a page title come first, the untitled ones apart, each by port', g.main.map((a) => a.port).join() === '2,5' && g.other.map((a) => a.port).join() === '3,9')
@@ -100,6 +116,20 @@ console.log('core: confirmations')
 {
   const share = C.confirmations.shareApp('Shop', 5173, 'node')
   check('sharing says who can reach it and when it stops', share.title === 'Share Shop with your device?' && /Only your devices on Tailscale can reach it; it stops after 2 hours unused\./.test(share.description) && share.confirm === 'Share' && share.details[0].value === 'Port 5173 · node')
+  const sharePipe = C.confirmations.shareApp('Shop', 5173, 'node', true)
+  check('through Remote access sharing says who can open it, in the owner\'s words', sharePipe.description === 'Only devices you have signed in can open it, through Remote access. It stops after 2 hours unused.' && sharePipe.title === share.title && sharePipe.confirm === 'Share' && sharePipe.details[0].value === share.details[0].value)
+  check('the Tailscale sentence is the one without the flag', C.confirmations.shareApp('Shop', 5173, 'node', false).description === share.description)
+  const STOP_TOO = 'Pages shared through Remote access stop too.'
+  const off = C.confirmations.phoneAccess(false)
+  const offHere = C.confirmations.phoneAccess(false, true)
+  const reset = C.confirmations.resetPhoneAddress()
+  const resetHere = C.confirmations.resetPhoneAddress(true)
+  check('turning Remote access off and resetting the address each say shared pages stop too, here and on the device itself', [off, offHere, reset, resetHere].every((c) => c.description.includes(STOP_TOO) && c.description.split(STOP_TOO).length === 2))
+  check('the other sentences of those two questions are as they were, and turning it on says nothing of it', off.description.startsWith("Devices can't reach this PC over the internet any more. Tailscale and the PC itself are not affected. ") &&
+    reset.description.startsWith('Remote access gets a new secret address, and the old one stops working at once. Every device is removed and has to be connected again with a new QR code, and a code that is still waiting stops working. ') &&
+    !C.confirmations.phoneAccess(true).description.includes(STOP_TOO) && /this device loses its connection/.test(offHere.description) && /it loses its connection now/.test(resetHere.description))
+  check('the card says a page is shared with the devices, for every way, and the screen ends on this device', A.sharedMark(1_000_000 + 35 * 60000, 1_000_000) === 'Shared. Stops by itself after 2 hours without use (35 min left).' && A.sharedMark(1_000_000 + 100 * 60000, 1_000_000) === 'Shared. Stops by itself after 2 hours without use (1 h 40 min left).' && A.sharedMark(5, 10) === 'Shared. Stops by itself after 2 hours without use (stops any moment now).' &&
+    A.APPS_INTRO === 'Web pages running on the PC, like a site being built. Open one here to see it on this device.' && !/phone/i.test(A.sharedMark(5, 1) + A.APPS_INTRO))
   check('stopping is marked as stopping', C.confirmations.stopSharing('Shop').destructive === true)
   check('opening a file on the PC names the file and the line', C.confirmations.openFileOnPc('cart.ts', 12).title === 'Open cart.ts at line 12 in VS Code on the PC?' && C.confirmations.openFileOnPc('cart.ts').title === 'Open cart.ts in VS Code on the PC?')
   check('opening a page on the PC shows the address', C.confirmations.openUrlOnPc('Shop', 'http://localhost:5173/').details[0].value === 'http://localhost:5173/')
@@ -126,6 +156,23 @@ console.log('core: opening a link')
   await A.openLocalLink('http://localhost:5173/a?b=1', m.deps)
   check('a page already shared opens straight away, on the shared address, with no question', m.calls.opened.join() === 'https://pc.tail.ts.net:5173/a?b=1' && m.calls.confirm.length === 0 && m.calls.reserve === 0)
 
+  let k = 0
+  m = make({ openLink: () => ({ ok: true, phoneUrl: 'https://app.example.test/__awaydesk/enter?k=' + ++k + '&to=%2F' }) }, { blocked: true })
+  await A.openLocalLink('http://localhost:5173/', m.deps)
+  const ready = m.calls.said[0]
+  check('a page the browser would not open: "Your page is ready" with a button that asks again', ready.title === 'Your page is ready' && typeof ready.openFresh === 'function' && m.calls.said.length === 1)
+  await ready.openFresh()
+  check('... tapped: a tab made at the tap, a fresh address from the hub in it (never the old ticket)', m.calls.asked.filter((a) => a.startsWith('openLink')).length === 2 && m.calls.reserve === 1 && m.calls.tabGo.join() === 'https://app.example.test/__awaydesk/enter?k=2&to=%2F')
+  m = make({ openLink: (c) => (c.asked.length === 1 ? { ok: true, phoneUrl: 'https://app.example.test/x' } : { ok: false, error: 'Gone.' }) }, { blocked: true })
+  await A.openLocalLink('http://localhost:5173/', m.deps)
+  await m.calls.said[0].openFresh()
+  check('... and if the hub refuses by then: the empty tab closed, its words said', m.calls.tabClosed === 1 && m.calls.said[1].title === "Couldn't open that page" && m.calls.said[1].text === 'Gone.')
+  m = make({ openLink: (c) => { if (c.asked.length === 1) return { ok: true, phoneUrl: 'https://app.example.test/x' }; throw new Error('the connection dropped') } }, { blocked: true })
+  await A.openLocalLink('http://localhost:5173/', m.deps)
+  let threw = false
+  try { await m.calls.said[0].openFresh() } catch { threw = true }
+  check('... and if the connection dropped by then: no error left over, the empty tab closed, "Couldn\'t open that page" said', !threw && m.calls.tabClosed === 1 && m.calls.said.length === 2 && m.calls.said[1].title === "Couldn't open that page" && m.calls.said[1].error === true)
+
   m = make({ openLink: { ok: true, external: true } })
   await A.openLocalLink('localhost:3000/x', m.deps)
   check('a link the hub calls external is opened by the phone itself', m.calls.opened.join() === 'http://localhost:3000/x')
@@ -149,11 +196,60 @@ console.log('core: opening a link')
   await A.openLocalLink('http://localhost:5173/', m.deps)
   check('an error from the hub is told in its words and nothing opens', m.calls.said[0].text === 'That page is not running.' && m.calls.opened.length === 0)
 
-  const SOON_LINK = 'That page is on the PC. Opening it through Remote access is coming soon.'
-  m = make({ openLink: { ok: false, soon: true, error: SOON_LINK } })
+  const OLD_RELAY = 'Opening pages from this PC through Remote access needs an update of the Awaydesk (beta) service.'
+  const FULL = 'Up to 8 pages can be shared through Remote access at once. Stop sharing one first.'
+  const NOT_NOW = "The page couldn't be shared just now. Try again in a minute."
+  for (const [reason, sentence] of [['old-relay', OLD_RELAY], ['full', FULL], ['not-now', NOT_NOW]]) {
+    m = make({ openLink: { ok: false, reason, error: sentence } })
+    m.deps.pipe = true
+    await A.openLocalLink('http://localhost:5173/', m.deps)
+    check('a link refused with "' + reason + '" shows the hub\'s sentence alone: no title added, not an error, no offer, nothing opens', m.calls.said.length === 1 && m.calls.said[0].title === sentence &&
+      m.calls.said[0].text === undefined && !m.calls.said[0].error && !m.calls.said[0].openUrl && m.calls.opened.length === 0 && m.calls.confirm.length === 0 && m.calls.asked.join() === 'openLink http://localhost:5173/')
+    m = make({ openLink: () => ({ ok: true, needsShare: true, port: 5173 }), share: { ok: false, reason, error: sentence } })
+    m.deps.pipe = true
+    await A.openLocalLink('http://localhost:5173/', m.deps)
+    check('a share refused with "' + reason + '" closes the empty tab and shows the hub\'s sentence alone', m.calls.tabClosed === 1 && m.calls.tabGo.length === 0 && m.calls.opened.length === 0 && m.calls.said.length === 1 &&
+      m.calls.said[0].title === sentence && m.calls.said[0].text === undefined && !m.calls.said[0].error && !/failed|couldn't share that page/i.test(JSON.stringify(m.calls.said[0]).replace(sentence, '')))
+  }
+  m = make({ openLink: () => ({ ok: true, needsShare: true, port: 5173 }), share: { ok: false, error: 'Port 5173 is a debugger, not a web page: it can\'t be shared.' } })
+  m.deps.pipe = true
   await A.openLocalLink('http://localhost:5173/', m.deps)
-  check('a link the hub marks "coming soon" shows its sentence alone: no failure, no offer, nothing opens', m.calls.said.length === 1 && m.calls.said[0].title === SOON_LINK &&
-    m.calls.said[0].text === undefined && !m.calls.said[0].error && !m.calls.said[0].openUrl && m.calls.opened.length === 0 && m.calls.confirm.length === 0 && m.calls.asked.join() === 'openLink http://localhost:5173/')
+  check('a share refused with no reason keeps its title, its text and the error look, also through Remote access', m.calls.said[0].title === "Couldn't share that page" && m.calls.said[0].error === true && /debugger/.test(m.calls.said[0].text))
+  m = make({ openLink: { ok: false, error: 'x' } })
+  await A.openLocalLink('http://localhost:5173/', m.deps)
+  check('nothing marked "coming soon" is special any more: a plain failure is the error look', m.calls.said[0].error === true)
+
+  const ENTER = (k, to) => 'https://app-7f3a.pc.example.test/__awaydesk/enter?k=' + k + '&to=' + encodeURIComponent(to)
+  let nn = 0
+  m = make({ openLink: () => (++nn === 1 ? { ok: true, needsShare: true, port: 5173 } : { ok: true, phoneUrl: ENTER('b'.repeat(64), '/docs?x=2') }),
+    share: { ok: true, openUrl: ENTER('a'.repeat(64), '/'), pipe: true, since: 1, until: 2 } })
+  m.deps.pipe = true
+  await A.openLocalLink('http://localhost:5173/docs?x=2', m.deps)
+  check('through Remote access the question says who can open it and when it stops', m.calls.confirm.length === 1 && m.calls.confirm[0].description === 'Only devices you have signed in can open it, through Remote access. It stops after 2 hours unused.' &&
+    !/Tailscale/.test(m.calls.confirm[0].description))
+  check('then the page opens in the tab made at the tap, at the hub\'s address with the link\'s path', m.calls.asked.join() === 'openLink http://localhost:5173/docs?x=2,share 5173,openLink http://localhost:5173/docs?x=2' &&
+    m.calls.tabGo.join() === ENTER('b'.repeat(64), '/docs?x=2') && m.calls.opened.length === 0)
+  nn = 0
+  m = make({ openLink: () => (++nn === 1 ? { ok: true, needsShare: true, port: 5173 } : { ok: false, error: 'That page is not running.' }),
+    share: { ok: true, openUrl: ENTER('c'.repeat(64), '/'), pipe: true, since: 1, until: 2 } })
+  m.deps.pipe = true
+  await A.openLocalLink('http://localhost:5173/', m.deps)
+  check('if the second look fails, the address the share gave opens', m.calls.tabGo.join() === ENTER('c'.repeat(64), '/'))
+  nn = 0
+  m = make({ openLink: () => (++nn === 1 ? { ok: true, needsShare: true, port: 5173 } : { ok: false, error: 'x' }), share: { ok: true, phoneUrl: 'https://pc.tail.ts.net:5173/', until: 2 } })
+  m.deps.pipe = true
+  await A.openLocalLink('http://localhost:5173/', m.deps)
+  check('an answer through Remote access that carries only a Tailscale address opens nothing: the tab is closed and the owner told', m.calls.tabGo.length === 0 && m.calls.opened.length === 0 && m.calls.tabClosed === 1 && m.calls.said.length === 1 && m.calls.said[0].error === true)
+  let tick = 0
+  m = make({ openLink: () => ({ ok: true, phoneUrl: ENTER(String(++tick).repeat(64).slice(0, 64), '/') }) })
+  m.deps.pipe = true
+  await A.openLocalLink('http://localhost:5173/', m.deps)
+  await A.openLocalLink('http://localhost:5173/', m.deps)
+  check('a page already shared is asked for again every time: two asks, a new address each time, no question', m.calls.asked.length === 2 && m.calls.opened.length === 2 && m.calls.opened[0] !== m.calls.opened[1] && m.calls.confirm.length === 0)
+  nn = 0
+  m = make({ openLink: () => (++nn === 1 ? { ok: true, needsShare: true, port: 5173 } : { ok: true, phoneUrl: 'https://pc.tail.ts.net:5173/' }) })
+  await A.openLocalLink('http://localhost:5173/', m.deps)
+  check('over Tailscale the question and the address are unchanged', m.calls.confirm[0].description === 'Only your devices on Tailscale can reach it; it stops after 2 hours unused.' && m.calls.tabGo.join() === 'https://pc.tail.ts.net:5173/')
 
   m = make({ openLink: { ok: true, phoneUrl: 'https://pc.tail.ts.net:5173/' } }, { blocked: true })
   await A.openLocalLink('http://localhost:5173/', m.deps)

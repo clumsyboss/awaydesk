@@ -124,6 +124,20 @@ class Devices {
     return { id: dev.id, name: dev.name }
   }
 
+  checkAny(tokens, peek) {
+    const ok = (tokens || []).filter((t) => typeof t === 'string' && /^[a-f0-9]{64}$/.test(t))
+    if (!ok.length) return null
+    const devices = this.read().devices
+    const known = new Map(devices.map((x) => [x.hash, x]))
+    for (const t of ok) {
+      const dev = known.get(hash(t))
+      if (!dev) continue
+      const device = peek ? { id: dev.id, name: dev.name } : this.check(t)
+      if (device) return { device, token: t }
+    }
+    return null
+  }
+
   remove(id) {
     return this.locked(() => {
       const d = this.read(true)
@@ -196,17 +210,22 @@ class Devices {
   }
 
   redeem(code, name, userAgent) {
+    return this.redeemCode(code, name, userAgent).dev || null
+  }
+
+  redeemCode(code, name, userAgent) {
     return this.locked(() => {
       const d = this.read(true)
       const c = d.code
-      if (!c || this.now() > c.expiresAt || c.tries >= CODE_TRIES) return null
+      if (!c || this.now() > c.expiresAt) return { reason: 'ended' }
+      if (c.tries >= CODE_TRIES) return { reason: 'tooMany' }
       const given = String(code || '').replace(/\D/g, '')
       if (given.length !== 6 || !crypto.timingSafeEqual(Buffer.from(hash(given)), Buffer.from(c.hash))) {
         this.write(Object.assign({}, d, { code: Object.assign({}, c, { tries: c.tries + 1 }) }))
-        return null
+        return c.tries + 1 >= CODE_TRIES ? { reason: 'tooMany', expiresAt: c.expiresAt } : { reason: 'wrong' }
       }
       this.write(Object.assign({}, d, { code: null }))
-      return this.add(name, userAgent)
+      return { dev: this.add(name, userAgent), expiresAt: c.expiresAt }
     })
   }
 }

@@ -1,6 +1,7 @@
 const w = require('./world')
 const cp = require('child_process')
 const fs = require('fs')
+const os = require('os')
 const path = require('path')
 
 const SRC = path.join(__dirname, '..')
@@ -103,8 +104,11 @@ const finished = (k) => w.until(() => count(/Result: \w[\w-]*\./g) >= (k || 1), 
 async function main() {
   console.log('-- decided in the hook itself --')
   const ext0 = extension()
-  const a = un.hook({ platform: 'darwin', extensionPath: ext0, logFile: LOG, tmp: TMP })
-  check('another system: nothing is done and nothing handed over', a.result === 'other-system' && !a.dir && carried().length === 0 && /Not Windows/.test(readLog()))
+  const a = un.hook({ platform: 'linux', extensionPath: ext0, logFile: LOG, tmp: TMP })
+  check('another system: nothing is done and nothing handed over', a.result === 'other-system' && !a.dir && carried().length === 0 && /Not Windows or macOS/.test(readLog()))
+  const mac = un.hook({ platform: 'darwin', extensionPath: ext0, logFile: LOG, tmp: TMP })
+  check('macOS: the hook looks in ~/Library/Application Support/Awaydesk (nothing set up there: nothing changed, nothing handed over)', mac.result === 'nothing' && !mac.dir &&
+    carried().length === 0 && readLog().includes(path.join(os.homedir(), 'Library', 'Application Support', 'Awaydesk')), readLog().slice(-400))
   const b = un.hook({ extensionPath: ext0, logFile: LOG, tmp: TMP })
   check('nothing set up: nothing is changed, nothing handed over, and no note or folder is made', b.result === 'nothing' && !b.dir && carried().length === 0 &&
     /Nothing was set up/.test(readLog()) && !fs.existsSync(w.ROOT))
@@ -177,6 +181,7 @@ async function main() {
   check('with the extension\'s folder deleted, remove.js runs from the carried folder', !!end3 && ran3.length === 1 && /awaydesk-uninstall-/.test(ran3[0]) && !fs.existsSync(w.ROOT), readLog() + ran3.join('|'))
   check('and the carried folder is deleted at the end', !!(await w.until(() => carried().length === 0, 10000)), carried().join(', '))
 
+  if (!w.MAC) {
   console.log('-- no copy of the Hub left, and the extension\'s own cannot be moved --')
   setUp(1000, true)
   const ext6 = extension(true)
@@ -207,6 +212,7 @@ async function main() {
   await stop(holder)
   fs.rmSync(ext6, { recursive: true, force: true, maxRetries: 40, retryDelay: 250 })
   fs.rmSync(w.DATA, { recursive: true, force: true })
+  }
 
   console.log('-- the note cannot be written --')
   setUp(300)
@@ -234,10 +240,10 @@ async function main() {
   const FLOG = path.join(TMP, un.LOG)
   const flog = () => { try { return fs.readFileSync(FLOG, 'utf8') } catch { return '' } }
   const COPY = path.join(w.ROOT, '0.1.0')
-  const launch = () => cp.spawnSync(path.join(COPY, 'node', 'node.exe'), [path.join(COPY, 'hub', 'src', 'launch.js')], { cwd: path.join(COPY, 'hub'), windowsHide: true, timeout: 30000 })
+  const launch = () => cp.spawnSync(w.nodeIn(COPY), [path.join(COPY, 'hub', 'src', 'launch.js')], { cwd: path.join(COPY, 'hub'), windowsHide: true, timeout: 30000 })
   setUp(10)
-  fs.mkdirSync(path.join(COPY, 'node'), { recursive: true })
-  fs.copyFileSync(process.execPath, path.join(COPY, 'node', 'node.exe'))
+  fs.mkdirSync(path.dirname(w.nodeIn(COPY)), { recursive: true })
+  fs.copyFileSync(process.execPath, w.nodeIn(COPY))
   const unknown = path.join(w.WORLD, 'Portable Code', 'data', 'extensions', 'clumsyboss.awaydesk-0.1.99-win32-x64')
   fs.mkdirSync(unknown, { recursive: true })
   fs.writeFileSync(path.join(unknown, 'package.json'), '{}')
@@ -296,11 +302,11 @@ async function main() {
   await w.until(() => carried().length === 0, 10000)
   fs.rmSync(ext10, { recursive: true, force: true })
 
-  const LNK = path.join(w.STARTUP, 'Awaydesk.lnk')
+  const LNK = path.join(w.STARTUP, w.ENTRY)
   const hubCopy = (mode) => {
     setUp(10)
-    fs.mkdirSync(path.join(COPY, 'node'), { recursive: true })
-    fs.copyFileSync(process.execPath, path.join(COPY, 'node', 'node.exe'))
+    fs.mkdirSync(path.dirname(w.nodeIn(COPY)), { recursive: true })
+    fs.copyFileSync(process.execPath, w.nodeIn(COPY))
     modalHub(path.join(COPY, 'hub'), mode)
     for (const f of ['launch.js', 'uninstall-finish.js', 'autostart.js']) fs.copyFileSync(path.join(w.BUNDLE, 'hub', 'src', f), path.join(COPY, 'hub', 'src', f))
     fs.writeFileSync(LNK, 'a shortcut')
@@ -354,7 +360,7 @@ async function main() {
   await w.sleep(1000)
   check('the Hub is not started and no removal runs (remove.js did not run, no finisher logged), the shortcut that cannot be deleted stays', answer === true && ranLines().length === 0 && flog() === '' && fs.existsSync(LNK) && note().tries === 3, flog())
   freed()
-  check('once it can be deleted, the next start takes it away and says so', finishMod.atStart(hubDir) === true && !fs.existsSync(LNK) && /could not be taken away earlier; now it is: Removed Awaydesk\.lnk/.test(flog()) && ranLines().length === 0, flog())
+  check('once it can be deleted, the next start takes it away and says so', finishMod.atStart(hubDir) === true && !fs.existsSync(LNK) && flog().includes('could not be taken away earlier; now it is: Removed ' + w.ENTRY) && ranLines().length === 0, flog())
 
   console.log('-- a try that succeeds deletes the note and the list and nothing else --')
   hubCopy('ok')
@@ -371,25 +377,27 @@ async function main() {
   fs.rmSync(LNK, { force: true })
 
   console.log('-- the start at sign-in step tells the truth when the shortcut cannot be deleted --')
+  const WHERE = w.MAC ? ' from LaunchAgents' : ' from the Startup folder'
+  const SYSTEM = w.MAC ? 'your Mac' : 'Windows'
   const auto = require(path.join(w.BUNDLE, 'hub', 'src', 'autostart.js'))
   const off = () => cp.spawnSync(process.execPath, [path.join(w.BUNDLE, 'hub', 'src', 'autostart.js'), 'off'], { cwd: w.WORLD, encoding: 'utf8', windowsHide: true, timeout: 30000 })
   stuck()
   const bad = auto.signInStep(w.STARTUP)
-  check('the step is not fine, names the file and says it still starts', bad.ok === false && /Could not delete Awaydesk\.lnk from the Startup folder, so Awaydesk still starts at sign-in/.test(bad.text) && fs.existsSync(LNK), JSON.stringify(bad))
+  check('the step is not fine, names the file and says it still starts', bad.ok === false && bad.text.includes('Could not delete ' + w.ENTRY + WHERE + ', so Awaydesk still starts at sign-in') && fs.existsSync(LNK), JSON.stringify(bad))
   const offBad = off()
-  check('"autostart off" exits with 1 and says so', offBad.status === 1 && /Could not delete Awaydesk\.lnk from the Startup folder, so Awaydesk still starts with Windows/.test(offBad.stdout) && !/won't start with Windows any more/.test(offBad.stdout), offBad.status + ' ' + offBad.stdout + offBad.stderr)
+  check('"autostart off" exits with 1 and says so', offBad.status === 1 && offBad.stdout.includes('Could not delete ' + w.ENTRY + WHERE + ', so Awaydesk still starts with ' + SYSTEM + '.') && !offBad.stdout.includes('won\'t start with ' + SYSTEM + ' any more'), offBad.status + ' ' + offBad.stdout + offBad.stderr)
   const p12 = require('../lib/places').places({ env: process.env })
   fs.mkdirSync(ext12 + '-kit', { recursive: true })
   for (const f of un.KIT) fs.copyFileSync(path.join(w.BUNDLE, 'hub', 'src', f), path.join(ext12 + '-kit', f))
   const ess2 = await un.essentials(ext12 + '-kit', p12)
   const si = ess2.find((s) => s.step === 'sign-in')
-  check('the uninstall script\'s own essential step reads it too', !!si && si.ok === false && /Could not delete Awaydesk\.lnk/.test(si.text), JSON.stringify(si))
+  check('the uninstall script\'s own essential step reads it too', !!si && si.ok === false && si.text.includes('Could not delete ' + w.ENTRY), JSON.stringify(si))
   freed()
   const good = auto.signInStep(w.STARTUP)
-  check('when it can be deleted the sentence is the one it always was', good.ok === true && good.changed === true && good.text === 'Removed Awaydesk.lnk from the Startup folder.' && !fs.existsSync(LNK), JSON.stringify(good))
+  check('when it can be deleted the sentence is the one it always was', good.ok === true && good.changed === true && good.text === 'Removed ' + w.ENTRY + WHERE + '.' && !fs.existsSync(LNK), JSON.stringify(good))
   const none = auto.signInStep(w.STARTUP)
   const offOk = off()
-  check('and with nothing there it is fine, with its old sentences, exit code 0', none.ok === true && none.text === 'It was not set to start at sign-in.' && offOk.status === 0 && /It wasn't set to start with Windows\./.test(offOk.stdout), offOk.stdout + offOk.stderr)
+  check('and with nothing there it is fine, with its old sentences, exit code 0', none.ok === true && none.text === 'It was not set to start at sign-in.' && offOk.status === 0 && offOk.stdout.includes('It wasn\'t set to start with ' + SYSTEM + '.'), offOk.stdout + offOk.stderr)
   fs.rmSync(ext12 + '-kit', { recursive: true, force: true })
 
   console.log('-- the lock --')

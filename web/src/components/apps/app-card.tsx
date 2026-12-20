@@ -13,7 +13,7 @@ import { ButtonGroup } from "@/components/ui/button-group"
 import { Spinner } from "@/components/ui/spinner"
 import {
   appName,
-  untilLabel,
+  sharedMark,
   type LocalApp,
   type SnapshotWidth,
 } from "@/core/apps"
@@ -66,9 +66,7 @@ export function AppCard({ app }: { app: LocalApp }) {
       {shared && (
         <p className="flex items-center gap-1.5 rounded-lg bg-emerald-500/10 px-2.5 py-1.5 text-xs text-emerald-700 dark:text-emerald-400">
           <ShieldCheckIcon className="size-3.5 shrink-0" />
-          <span>
-            Shared with your phone. {untilLabel(shared.until)} if not used.
-          </span>
+          <span>{sharedMark(shared.until)}</span>
         </p>
       )}
 

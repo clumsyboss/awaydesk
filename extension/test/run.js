@@ -22,6 +22,7 @@ async function twoPorts() {
 }
 
 async function main() {
+  if (process.platform === 'darwin') process.env.TMPDIR = fs.realpathSync.native(os.tmpdir())
   const fixture = require('./fixture')
   const t0 = Date.now()
   const bundle = await fixture.bundle()
@@ -51,6 +52,7 @@ async function main() {
     })
     fs.mkdirSync(env.LOCALAPPDATA, { recursive: true })
     fs.mkdirSync(path.join(env.APPDATA, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup'), { recursive: true })
+    if (process.platform === 'darwin') fs.mkdirSync(path.join(home, 'Library', 'LaunchAgents'), { recursive: true })
     console.log('\n== ' + f)
     const r = cp.spawnSync(process.execPath, [path.join(__dirname, f)], { env, stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8', timeout: 280000, windowsHide: true })
     process.stdout.write(r.stdout || '')

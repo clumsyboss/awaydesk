@@ -4,6 +4,7 @@ import { useConfirm } from "@/components/confirm"
 import { toast } from "@/components/ui/toast"
 import {
   appName,
+  stoppedSharingTitle,
   openLocalLink,
   openTab,
   reserveTab,
@@ -18,14 +19,16 @@ import { hub } from "@/core/hub"
 import { localLink } from "@/core/local-links.js"
 import { navigation } from "@/core/navigation"
 
-const say: OpenDeps["say"] = ({ title, text, error, openUrl }) =>
+const say: OpenDeps["say"] = ({ title, text, error, openUrl, openFresh }) =>
   toast.add({
     title,
     description: text,
     type: error ? "error" : "info",
-    actionProps: openUrl
-      ? { children: "Open", onClick: () => void openTab(openUrl) }
-      : undefined,
+    actionProps: openFresh
+      ? { children: "Open", onClick: () => void openFresh() }
+      : openUrl
+        ? { children: "Open", onClick: () => void openTab(openUrl) }
+        : undefined,
   })
 
 export function useAppActions() {
@@ -36,6 +39,7 @@ export function useAppActions() {
       openOnPhone: (url: string) =>
         openLocalLink(url, {
           api: hub.apps,
+          pipe: hub.getState().via === "pipe",
           confirm,
           reserve: reserveTab,
           open: openTab,
@@ -87,6 +91,8 @@ export function useAppActions() {
             text: r.error,
             error: true,
           })
+        else if (hub.getState().features.shareNotes)
+          say({ title: stoppedSharingTitle(appName(app)) })
       },
 
       async openFileInVsCode(

@@ -6,8 +6,8 @@ const { check } = w
 
 const COPY = path.join(w.ROOT, '0.1.0')
 const HUB = path.join(COPY, 'hub')
-const NODE = path.join(COPY, 'node', 'node.exe')
-const LNK = path.join(w.STARTUP, 'Awaydesk.lnk')
+const NODE = w.nodeIn(COPY)
+const LNK = path.join(w.STARTUP, w.ENTRY)
 
 function settingsHooks() {
   try { return JSON.stringify(JSON.parse(fs.readFileSync(w.SETTINGS, 'utf8')).hooks || {}) } catch { return '' }
@@ -48,8 +48,8 @@ async function main() {
   check('the hooks are in Claude Code\'s settings, pointing at this Hub', st && st.hooks.installed === true && settingsHooks().includes('127.0.0.1:' + w.PORT + '/'))
   const sc = w.shortcut()
   check('start with Windows is on: the shortcut runs the copy\'s launch.js with the carried Node', sc && sc.target === NODE && sc.cwd === HUB &&
-    sc.args === '"' + path.join(HUB, 'src', 'launch.js') + '"', JSON.stringify(sc))
-  check('nothing else in the Startup folder, nothing left half-made', fs.readdirSync(w.STARTUP).join() === 'Awaydesk.lnk' &&
+    sc.args === w.launchArg(HUB), JSON.stringify(sc))
+  check('nothing else in the Startup folder, nothing left half-made', fs.readdirSync(w.STARTUP).join() === w.ENTRY &&
     fs.readdirSync(w.ROOT).sort().join() === '0.1.0,current.json')
   const pid = st && st.hub.pid
   const stamp = fs.statSync(path.join(HUB, 'src', 'server.js')).mtimeMs

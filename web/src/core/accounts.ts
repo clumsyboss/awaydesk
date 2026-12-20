@@ -1,4 +1,4 @@
-import { untilText } from "./format"
+import { isTime, untilText } from "./format"
 import type { AccountView, Accounts, AutoContinue, Limit, PinWhy } from "./types"
 
 export function sessionRunning(a: AccountView, now = Date.now()) {
@@ -178,6 +178,7 @@ export function isOut(limit: Limit | null, now = Date.now()) {
 }
 
 function clockText(t: number, now: number) {
+  if (!isTime(t)) return ""
   const d = new Date(t)
   const time = d
     .toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })

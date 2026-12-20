@@ -45,13 +45,14 @@ import { navigation } from "@/core/navigation"
 import { canPinChat } from "@/core/pinning"
 import { canSchedule } from "@/core/schedules"
 import { sendLater } from "@/core/send-later"
+import { fetchSignedIn } from "@/core/sign-in-copy"
 import type { ExportedChat, Session } from "@/core/types"
 import { useHub } from "@/core/use-hub"
 
 type Busy = "download" | "share" | "print" | null
 
 async function fetchExport(file: ExportedChat) {
-  const res = await fetch("/export/" + encodeURIComponent(file.id))
+  const res = await fetchSignedIn(fetch, "/export/" + encodeURIComponent(file.id))
   if (!res.ok) throw new Error("The PC couldn't give the file.")
   return res
 }

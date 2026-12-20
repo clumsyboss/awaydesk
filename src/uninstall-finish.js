@@ -13,10 +13,15 @@ const EDITORS = ['.vscode', '.vscode-insiders', '.cursor', '.windsurf', '.vscode
 const NAME = /^clumsyboss\.awaydesk-/i
 const OURS = /^(\d+\.\d+\.\d+|\.incoming-.+|\.lock|current\.json(\.\d+\.tmp)?|uninstall\.json|editors\.json(\.lock|\.\d+-[0-9a-f]+\.tmp)?)$/
 
-function places(env) {
+function rootOf(env, home, platform) {
+  if ((platform || process.platform) === 'darwin') return path.join(home, 'Library', 'Application Support', 'Awaydesk')
+  return path.join(env.LOCALAPPDATA || path.join(home, 'AppData', 'Local'), 'Awaydesk')
+}
+
+function places(env, platform) {
   env = env || process.env
   const home = os.homedir()
-  const root = path.join(env.LOCALAPPDATA || path.join(home, 'AppData', 'Local'), 'Awaydesk')
+  const root = rootOf(env, home, platform)
   const data = env.CLAUDE_HUB_HOME || path.join(home, '.claude-hub')
   return { home, root, marker: path.join(root, MARKER), list: path.join(root, LIST), data, made: path.join(data, 'made-by-awaydesk'),
     log: path.join(os.tmpdir(), LOG), lock: path.join(os.tmpdir(), LOCK) }
@@ -91,9 +96,10 @@ function triesOf(note) {
   return Number.isInteger(n) && n > 0 ? n : 0
 }
 
-function pending(hubDir, env) {
-  if (process.platform !== 'win32') return null
-  const p = places(env)
+function pending(hubDir, env, platform) {
+  const sys = platform || process.platform
+  if (sys !== 'win32' && sys !== 'darwin') return null
+  const p = places(env, sys)
   if (!inside(hubDir, p.root) || !fs.existsSync(p.marker)) return null
   let note = {}
   try { note = JSON.parse(fs.readFileSync(p.marker, 'utf8')) || {} } catch {  }
@@ -141,14 +147,27 @@ function runRemove(keepData) {
   })
 }
 
-function deleteAfterExit(root, own) {
+function deleteAfterExit(root, own, platform) {
   if (!/^\d+\.\d+\.\d+$/.test(own) || path.basename(root) !== 'Awaydesk' || !path.isAbsolute(root) || /^[\\/]{2}/.test(root)) return null
+  if ((platform || process.platform) !== 'win32') {
+    try { fs.rmSync(path.join(root, own), { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }) } catch { return null }
+    try { fs.rmdirSync(root) } catch {  }
+    return process.pid
+  }
   const line = 'set /p x= & (for /l %i in (1,1,3000) do @if exist ' + own + ' rmdir /s /q ' + own + ' 2>nul) & cd .. & rmdir Awaydesk 2>nul'
   const comspec = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'cmd.exe')
   const child = cp.spawn(comspec, ['/d', '/q', '/v:off', '/c', line], { cwd: root, detached: true, windowsHide: true, windowsVerbatimArguments: true, stdio: ['pipe', 'ignore', 'ignore'] })
   child.on('error', () => {  })
   child.unref()
   return child.pid || null
+}
+
+function deletedSentence(at, root, pid, platform) {
+  if ((platform || process.platform) !== 'win32') {
+    return pid ? 'Deleted ' + at + ', and then ' + root + ' if it was empty.' : 'Could not delete ' + at + '; it stays, and nothing runs from it any more.'
+  }
+  return pid ? 'Asked Windows to delete ' + at + ' and then ' + root + ' (when empty) once this program has ended (process ' + pid + ').'
+    : 'Could not ask Windows to delete ' + at + ' once this program has ended; it stays, and nothing runs from it any more.'
 }
 
 async function finish() {
@@ -221,14 +240,12 @@ async function finish() {
   }
   if (left) {
     const at = path.join(p.root, left)
-    const pid = deleteAfterExit(p.root, left)
-    log(pid ? 'Asked Windows to delete ' + at + ' and then ' + p.root + ' (when empty) once this program has ended (process ' + pid + ').'
-      : 'Could not ask Windows to delete ' + at + ' once this program has ended; it stays, and nothing runs from it any more.')
+    log(deletedSentence(at, p.root, deleteAfterExit(p.root, left)))
   }
   L.end()
 }
 
-module.exports = { MAX_TRIES, MARKER, LIST, LOG, LOCK, OURS, EDITORS, NAME, places, otherInstalls, listed, pending, atStart, takeLock, finish, deleteAfterExit }
+module.exports = { MAX_TRIES, MARKER, LIST, LOG, LOCK, OURS, EDITORS, NAME, rootOf, places, otherInstalls, listed, pending, atStart, takeLock, finish, deleteAfterExit, deletedSentence }
 
 if (require.main === module && process.argv[2] === '--finish') {
   const done = () => process.exit(0)

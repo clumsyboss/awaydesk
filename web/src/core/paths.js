@@ -1,4 +1,6 @@
 const DRIVE = /^[A-Za-z]:[\\/]/
+const POSIX = /^(?:~\/|\/(?:Users|home|Volumes|private|tmp|var|opt|usr|etc|Applications|Library|System|mnt|media|srv|root|nix|workspaces?)\/)[^\s/\\]/
+const starts = (t) => DRIVE.test(t) || POSIX.test(t)
 const BEFORE_OK = /[A-Za-z0-9_/\\.:~@%+-]/
 const STOP = /[\s<>"'`|*?]/
 const CLOSERS = ")]}"
@@ -26,8 +28,8 @@ function trimEnd(s) {
 
 export function parsePath(text) {
   let t = String(text ?? "").trim().replace(/^<|>$/g, "")
-  if (/^file:\/\/\/[A-Za-z]:[\\/]/i.test(t)) {
-    t = t.slice(8)
+  if (/^file:\/\/\//i.test(t)) {
+    t = t.slice(/^file:\/\/\/[A-Za-z]:[\\/]/i.test(t) ? 8 : 7)
     try {
       t = decodeURIComponent(t)
     } catch {
@@ -39,19 +41,19 @@ export function parsePath(text) {
     hashLine = { line: Number(h[1]), col: h[2] ? Number(h[2]) : null }
     t = t.slice(0, h.index)
   }
-  if (!DRIVE.test(t) || /[\0<>"|*?`\n]/.test(t) || t.length < 4) return null
+  if (!starts(t) || /[\0<>"|*?`\n]/.test(t) || t.length < 4) return null
   const s = hashLine ? { path: t, ...hashLine } : splitLine(t)
   if (/[\s.]$/.test(s.path)) return null
   return { path: s.path, line: s.line, col: s.col }
 }
 
 export function pathAt(text, at) {
-  if (!DRIVE.test(text.slice(at, at + 3))) return null
+  if (!starts(text.slice(at, at + 24))) return null
   if (at > 0 && BEFORE_OK.test(text[at - 1])) return null
-  let j = at + 3
+  let j = at + 1
   while (j < text.length && !STOP.test(text[j])) j++
   const raw = trimEnd(text.slice(at, j))
-  if (raw.length <= 3) return null
+  if (raw.length <= 3 || !starts(raw)) return null
   const p = splitLine(raw)
   return { start: at, end: at + raw.length, path: p.path, line: p.line, col: p.col }
 }
@@ -59,7 +61,7 @@ export function pathAt(text, at) {
 export function findPaths(text) {
   const s = String(text ?? "")
   const out = []
-  const re = /[A-Za-z]:[\\/]/g
+  const re = /[A-Za-z]:[\\/]|~\/|\/[A-Za-z]/g
   let m
   while ((m = re.exec(s))) {
     const p = pathAt(s, m.index)

@@ -7,8 +7,21 @@ import { followSystemTheme } from "@/lib/theme"
 
 followSystemTheme()
 
-createRoot(document.getElementById("root")!).render(
+const root = createRoot(document.getElementById("root")!)
+
+async function startApp() {
+  root.unmount()
+  document.title = "Awaydesk"
+  if (!document.getElementById("print-root")) {
+    const print = document.createElement("div")
+    print.id = "print-root"
+    document.body.append(print)
+  }
+  await import("./main")
+}
+
+root.render(
   <StrictMode>
-    <PairScreen />
+    <PairScreen onSignedIn={startApp} />
   </StrictMode>
 )

@@ -29,6 +29,7 @@ import {
   InputGroupInput,
 } from "@/components/ui/input-group"
 import { ItemGroup } from "@/components/ui/item"
+import { Spinner } from "@/components/ui/spinner"
 import { useServerSearch } from "@/components/use-server-search"
 import { NO_FILTERS, organise, type Filters } from "@/core/chat-meta"
 import { searchable } from "@/core/search"
@@ -178,6 +179,16 @@ export function ChatList({
           </ItemGroup>
         </Section>
       ))}
+      {!ready && (
+        <p
+          role="status"
+          data-testid="list-connecting"
+          className="flex items-center justify-center gap-2 py-8 text-sm text-muted-foreground"
+        >
+          <Spinner />
+          Connecting to your PC…
+        </p>
+      )}
       {ready && view.total === 0 && (
         <Empty>
           <EmptyHeader>

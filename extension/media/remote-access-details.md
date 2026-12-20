@@ -38,7 +38,7 @@ In this pop-up, at any time:
 - **Turn Remote access off.** Your devices can't reach this PC over the internet until you turn it back on. They stay in the list.
 - **Remove a device.** It can't use your chats any more until you connect it again with a new code.
 - **Reset the address.** Every device is removed and has to connect again. Use it if you think someone else has the link.
-- **Disable Awaydesk.** Every device is removed, Remote access is turned off, and Awaydesk stops and no longer starts with Windows. This PC keeps its certificate, so turning it on again later is quick.
+- **Disable Awaydesk.** Every device is removed, Remote access is turned off, and Awaydesk stops and no longer starts when you sign in to your computer. This PC keeps its certificate, so turning it on again later is quick.
 - **Delete this PC's record.** Tick "Also delete this PC's record on our servers" when you disable Awaydesk, and it is deleted at once. Setting up again then counts as a new PC, and may have to wait until tomorrow.
 
 Otherwise the record is deleted after 180 days without contact. Uninstalling Awaydesk also asks our servers to delete it.

@@ -25,6 +25,7 @@ async function otherInBackground() {
 }
 
 function earlierScripts() {
+  if (w.MAC) return
   fs.writeFileSync(VBS, '\' an earlier install\'s start-at-sign-in script\n')
   fs.writeFileSync(OLD_VBS, '\' an even earlier one\n')
 }
@@ -46,7 +47,7 @@ async function main() {
   const w2 = fake.window()
   const r4 = await w2.ready
   check('a start of VS Code leaves it alone and says so once', r4.result === 'other' && fake.said(/^Another Hub is already running/).length === 1 &&
-    (await w.hubStatus()).hub.pid === o2.hub.pid && fs.existsSync(VBS))
+    (await w.hubStatus()).hub.pid === o2.hub.pid && (w.MAC || fs.existsSync(VBS)))
   fake.clear()
   const r5 = await fake.commands['awaydesk.stop']()
   check('Stop does not stop a Hub that is not ours', r5.result === 'other' && (await w.hubStatus()).hub.pid === o2.hub.pid)

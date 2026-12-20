@@ -30,7 +30,7 @@ import { confirmations } from "@/core/confirmations"
 import { draftKey } from "@/core/drafts"
 import { canSchedule, pendingCount } from "@/core/schedules"
 import { sendLater } from "@/core/send-later"
-import { hub } from "@/core/hub"
+import { DRAFT_KEPT, hub } from "@/core/hub"
 import { clipboardUsable, insertAt } from "@/core/pc"
 import { useHub } from "@/core/use-hub"
 import { addPrompt } from "@/core/voice"
@@ -69,6 +69,7 @@ export function Composer({ session }: { session: Session }) {
     (session.status === "working" || session.status === "waiting")
   const attached = attachmentsLabel(draft.sent)
   const hasContent = !!draft.text.trim() || draft.ids.length > 0
+  const connected = useHub((s) => s.connected)
 
   const send = async () => {
     if (mode === "resume") return resume()
@@ -79,7 +80,7 @@ export function Composer({ session }: { session: Session }) {
       !(await confirm(confirmations.sendToInbox(session, message, attached)))
     )
       return
-    hub.message(session, message, draft.ids)
+    if (!hub.message(session, message, draft.ids, draft.snapshot())) return
     draft.clear()
     scroller.scrollToEnd()
   }
@@ -87,7 +88,8 @@ export function Composer({ session }: { session: Session }) {
   const resume = async () => {
     if (!(await confirm(confirmations.resume(session, draft.text, attached))))
       return
-    hub.resume(session.id, draft.text.trim(), draft.ids)
+    if (!hub.resume(session.id, draft.text.trim(), draft.ids, draft.snapshot()))
+      return
     draft.clear()
   }
 
@@ -103,7 +105,15 @@ export function Composer({ session }: { session: Session }) {
       ))
     )
       return
-    hub.continueHere(session.id, draft.text.trim(), draft.ids)
+    if (
+      !hub.continueHere(
+        session.id,
+        draft.text.trim(),
+        draft.ids,
+        draft.snapshot()
+      )
+    )
+      return
     draft.clear()
   }
 
@@ -127,6 +137,15 @@ export function Composer({ session }: { session: Session }) {
           void send()
         }}
       >
+        {!connected && hasContent && (
+          <p
+            role="status"
+            data-testid="draft-kept"
+            className="mx-auto mb-1.5 max-w-2xl px-1 text-xs text-amber-700 dark:text-amber-400"
+          >
+            {DRAFT_KEPT}
+          </p>
+        )}
         <InputGroup className="mx-auto max-w-2xl">
           {draft.files.length > 0 && (
             <InputGroupAddon align="block-start" className="px-1.5">
@@ -247,7 +266,11 @@ export function Composer({ session }: { session: Session }) {
               variant="default"
               size="sm"
               className="ml-auto"
-              disabled={draft.uploading || (mode !== "resume" && !hasContent)}
+              disabled={
+                !connected ||
+                draft.uploading ||
+                (mode !== "resume" && !hasContent)
+              }
             >
               {mode === "resume" ? (
                 <>

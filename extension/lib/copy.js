@@ -52,6 +52,8 @@ function readManifest(file) {
   return m
 }
 
+const macNote = (name) => name === '.DS_Store' || name.startsWith('._')
+
 async function checkCopy(dir, manifest) {
   const bad = []
   const rels = Object.keys(manifest.files)
@@ -67,6 +69,7 @@ async function checkCopy(dir, manifest) {
     for (const e of fs.readdirSync(d, { withFileTypes: true })) {
       const rel = path.relative(dir, path.join(d, e.name)).split(path.sep).join('/')
       if (e.isDirectory()) walk(path.join(d, e.name))
+      else if (e.isFile() && macNote(e.name)) continue
       else if (!listed.has(rel)) bad.push(rel)
     }
   }
@@ -99,7 +102,7 @@ async function install(o) {
   let bad = []
   if (fs.existsSync(to)) {
     const c = await checkCopy(to, manifest)
-    if (c.ok) return { copied: false, repaired: false, bad: [] }
+    if (c.ok) { for (const rel of programs(manifest)) runnable(path.join(to, ...rel.split('/'))); return { copied: false, repaired: false, bad: [] } }
     repaired = true
     bad = c.bad
   }
@@ -113,6 +116,7 @@ async function install(o) {
     await pool(rels, 16, async (rel) => {
       await fs.promises.copyFile(path.join(from, ...rel.split('/')), path.join(tmp, ...rel.split('/')))
     })
+    for (const rel of programs(manifest)) runnable(path.join(tmp, ...rel.split('/')))
     const c = await checkCopy(tmp, manifest)
     if (!c.ok) {
       const e = new Error('The Hub that came with the extension does not match its own list of files (' + c.bad.slice(0, 3).join(', ') +
@@ -131,6 +135,18 @@ async function install(o) {
   }
   return { copied: true, repaired, bad }
 }
+
+function runnable(file, platform) {
+  if ((platform || process.platform) === 'win32') return true
+  try {
+    const st = fs.statSync(file)
+    if (!st.isFile()) return false
+    if ((st.mode & 0o111) !== 0o111) fs.chmodSync(file, (st.mode & 0o777) | 0o555)
+    return (fs.statSync(file).mode & 0o100) !== 0
+  } catch { return false }
+}
+
+const programs = (manifest) => Object.keys(manifest.files).filter((rel) => /^node\/bin\/[^/]+$/.test(rel))
 
 function readCurrent(file) {
   try {
@@ -175,4 +191,4 @@ async function removeOurs(root, keep) {
   return ok
 }
 
-module.exports = { MANIFEST, OURS, removeOurs, PARTS, hashFile, listFiles, makeManifest, readManifest, checkCopy, install, removeDir, readCurrent, writeCurrent, removeOlder }
+module.exports = { MANIFEST, OURS, removeOurs, PARTS, runnable, programs, hashFile, listFiles, makeManifest, readManifest, checkCopy, install, removeDir, readCurrent, writeCurrent, removeOlder }

@@ -32,6 +32,7 @@ class PhoneSignIn {
     this.root = o.root
     this.home = o.home || os.homedir()
     this.platform = o.platform || process.platform
+    this.arch = o.arch || process.arch
     this.labelOf = o.labelOf || ((n) => n)
     this.log = o.log || (() => {})
     this.onChange = o.onChange || (() => {})
@@ -58,6 +59,10 @@ class PhoneSignIn {
     let bin = null
     try { bin = L.claude.resolveBin() } catch {  }
     if (bin && (this.platform !== 'win32' || /\.exe$/i.test(bin))) return bin
+    try {
+      const own = require('./claudebin').vscodePrograms(this.home, this.platform, this.arch)
+      if (own.length) return own[0].path
+    } catch {  }
     let bundled = []
     try { bundled = L.claude.bundled(this.home, [], this.platform) || [] } catch {  }
     return bundled.find((p) => { try { return fs.statSync(p).isFile() } catch { return false } }) || null

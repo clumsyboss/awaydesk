@@ -9,6 +9,7 @@ const LOCK = 'awaydesk-uninstall.lock'
 const LOCK_STALE_MS = 15 * 60 * 1000
 const CARRY = ['scripts/uninstall.js', 'lib/places.js', 'lib/remove.js', 'lib/copy.js', 'lib/hub.js', 'lib/editors.js']
 const KIT = ['hooks.js', 'autostart.js', 'hello.js']
+const SYSTEMS = ['win32', 'darwin']
 
 function otherInstalls(home, self, root) {
   return require('../lib/editors').otherInstalls(home, root || null, self)
@@ -24,10 +25,10 @@ function logger(file) {
   return { lines, log, end: () => { try { fs.appendFileSync(file, os.EOL) } catch {  } } }
 }
 
-function look(env, extensionPath, self) {
+function look(env, extensionPath, self, platform) {
   const { places } = require('../lib/places')
   const copy = require('../lib/copy')
-  const p = places({ env, extensionPath })
+  const p = places({ env, extensionPath, platform })
   const others = otherInstalls(p.home, self || p.extensionPath, p.root)
   const cur = copy.readCurrent(p.current)
   return { p, others, setUp: !!(cur && cur.setUp), cur }
@@ -47,8 +48,7 @@ async function essentials(kit, p) {
     steps.push(Object.assign({ step: name }, r))
   }
   await step('sign-in', async () => {
-    const startup = path.join(p.env.APPDATA || path.join(p.home, 'AppData', 'Roaming'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup')
-    return auto().signInStep(startup)
+    return auto().signInStep(require('../lib/remove').startupFolder(p))
   })
   await step('stop', async () => {
     const a = auto()
@@ -103,11 +103,11 @@ async function removeNow(o) {
   let r = null
   try {
     if (!o.logger) log('Awaydesk was uninstalled from VS Code; removing what it set up.')
-    if ((o.platform || process.platform) !== 'win32') {
-      log('Not Windows: Awaydesk never set anything up here.')
+    if (!SYSTEMS.includes(o.platform || process.platform)) {
+      log('Not Windows or macOS: Awaydesk never set anything up here.')
     } else {
       const { removeAll, runner } = require('../lib/remove')
-      const { p, others, setUp, cur } = look(env, o.extensionPath || path.join(__dirname, '..'), o.self)
+      const { p, others, setUp, cur } = look(env, o.extensionPath || path.join(__dirname, '..'), o.self, o.platform)
       if (others.length) { r = { result: 'kept', others }; dropMarker(p) } else {
         let ess = null
         if (setUp && !runner(p, cur) && o.kit && KIT.every((f) => fs.existsSync(path.join(o.kit, f)))) ess = await essentials(o.kit, p)
@@ -187,7 +187,7 @@ async function doer(dir) {
   try {
     L.log('Removing now (process ' + process.pid + ').')
     const kit = path.join(dir, 'kit')
-    await removeNow({ extensionPath: dir, self: job.extensionPath, kit: fs.existsSync(kit) ? kit : null, logFile: job.logFile, logger: L })
+    await removeNow({ extensionPath: dir, self: job.extensionPath, platform: job.platform, kit: fs.existsSync(kit) ? kit : null, logFile: job.logFile, logger: L })
   } catch (e) {
     L.log('Failed: ' + (e && e.stack ? e.stack : e))
   } finally {
@@ -220,14 +220,14 @@ function hook(o) {
   let child = null
   let marked = false
   try {
-    if ((o.platform || process.platform) !== 'win32') {
-      log('Not Windows: Awaydesk never set anything up here.')
+    if (!SYSTEMS.includes(o.platform || process.platform)) {
+      log('Not Windows or macOS: Awaydesk never set anything up here.')
       result = 'other-system'
     } else {
       const ext = path.resolve(o.extensionPath || path.join(__dirname, '..'))
       const { places } = require('../lib/places')
-      marked = writeMarker(places({ env, extensionPath: ext }), ext, log)
-      const { p, others, setUp, cur } = look(env, ext)
+      marked = writeMarker(places({ env, extensionPath: ext, platform: o.platform }), ext, log)
+      const { p, others, setUp, cur } = look(env, ext, null, o.platform)
       if (others.length) { dropMarker(p); marked = false; tell(log, p, { result: 'kept', others }); result = 'kept' }
       else if (!setUp && !fs.existsSync(p.root)) { tell(log, p, { result: 'nothing' }); result = 'nothing' }
       else {
@@ -254,7 +254,7 @@ function hook(o) {
               : ', and none of its files could be carried, so only Awaydesk\'s own folder can be removed.'))
           }
         }
-        const job = { extensionPath: ext, logFile: path.resolve(logFile) }
+        const job = { extensionPath: ext, logFile: path.resolve(logFile), platform: o.platform || process.platform }
         fs.writeFileSync(path.join(dir, 'job.json'), JSON.stringify(job))
         const denv = Object.assign({}, env)
         if (process.versions.electron) denv.ELECTRON_RUN_AS_NODE = '1'
@@ -283,7 +283,7 @@ function hook(o) {
   return { result, lines: L.lines, logFile, dir, doer: child && child.pid }
 }
 
-module.exports = { hook, removeNow, doer, essentials, otherInstalls, takeLock, readLock, LOG, LOCK, CARRY, KIT }
+module.exports = { hook, removeNow, doer, essentials, otherInstalls, takeLock, readLock, LOG, LOCK, CARRY, KIT, SYSTEMS }
 
 if (require.main === module) {
   const a = process.argv.slice(2)

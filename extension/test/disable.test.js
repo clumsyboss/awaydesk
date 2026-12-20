@@ -113,7 +113,8 @@ async function main() {
   await L1.turnOn()
 
   console.log('-- a start-with-Windows entry that cannot be deleted, then the next start of VS Code --')
-  const stuck = path.join(w.STARTUP, 'Claude Hub.vbs')
+  const stuck = path.join(w.STARTUP, w.MAC ? w.ENTRY : 'Claude Hub.vbs')
+  fs.rmSync(stuck, { force: true })
   fs.mkdirSync(stuck, { recursive: true })
   const pw = await L1.disable()
   check('the windows step fails, the others still run: partly, Hub stopped, hooks out', pw.result === 'partly' && pw.failed.join() === 'windows' && !(await w.busy()) && !ourHooks(), JSON.stringify(pw))
@@ -159,7 +160,7 @@ async function main() {
   ownAccess()
   await L1.disable()
   check('switched off, Hub stopped, Remote access files there', !(await w.busy()) && fs.existsSync(path.join(PIPE, 'config.json')))
-  const node = path.join(w.ROOT, '0.1.1', 'node', 'node.exe')
+  const node = w.nodeIn(w.ROOT, '0.1.1')
   const hubDir = path.join(w.ROOT, '0.1.1', 'hub')
   const fg = cp.spawnSync(fs.existsSync(node) ? node : process.execPath, [path.join(hubDir, 'src', 'pipe', 'setup.js'), 'forget', '--json'], { cwd: hubDir, env: process.env, encoding: 'utf8', timeout: 90000 })
   check('pipe/setup.js forget works with the Hub stopped: it runs to the end, exit 0, nothing started', fg.status === 0 && /"step":"done","ok":true/.test(fg.stdout) && !(await w.busy()), (fg.stdout || '') + (fg.stderr || ''))

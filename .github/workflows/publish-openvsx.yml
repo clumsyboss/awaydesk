@@ -8,8 +8,12 @@ name: Publish to Open VSX
 # hands it a short-lived token (the repository must be registered as a trusted
 # publisher on the extension's Open VSX page first, which exists after the first
 # publish).
-# The package is built for one platform (win32-x64). ovsx uploads the file as it
-# is and Open VSX reads the platform from inside it, so no --target is given.
+# The release carries the win32-x64 package, and the darwin-arm64 and darwin-x64
+# ones once Awaydesk runs on Macs. ovsx uploads each file as it is and Open VSX reads the system from
+# inside it, so no --target is given; they are sent one after the other. The
+# download step checks the system and version written inside each package.
+# --skip-duplicate: a package Open VSX already has is skipped, so running this
+# again after a publish that stopped half way sends the rest.
 on:
   release:
     types: [published]
@@ -37,9 +41,32 @@ jobs:
           TAG: ${{ github.event.release.tag_name || inputs.tag }}
         run: |
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.vsix' --dir dist
-          test "$(ls dist/*.vsix | wc -l)" = "1" || { echo "The release must carry exactly one .vsix"; exit 1; }
+          # The Windows package always; the two macOS ones together or not at all (a release before Awaydesk runs on
+          # Macs carries only the Windows one); nothing for another system.
+          count() { n=0; for f in "$@"; do if [ -e "$f" ]; then n=$((n + 1)); fi; done; echo "$n"; }
+          test "$(count dist/*-win32-x64.vsix)" = "1" || { echo "The release must carry exactly one .vsix for win32-x64"; exit 1; }
+          for t in darwin-arm64 darwin-x64; do
+            test "$(count dist/*-"$t".vsix)" -le 1 || { echo "The release must carry at most one .vsix for $t"; exit 1; }
+          done
+          test "$(count dist/*-darwin-arm64.vsix)" = "$(count dist/*-darwin-x64.vsix)" || { echo "The release must carry both macOS packages (darwin-arm64 and darwin-x64) or neither"; exit 1; }
+          test "$(count dist/*.vsix)" = "$(count dist/*-win32-x64.vsix dist/*-darwin-arm64.vsix dist/*-darwin-x64.vsix)" || { echo "The release carries a .vsix for another system than win32-x64, darwin-arm64 or darwin-x64"; exit 1; }
+          # The stores read each package's system and version from inside it, not from its name: each must say what its
+          # name says, and the version of the release.
+          for t in win32-x64 darwin-arm64 darwin-x64; do
+            test "$(count dist/*-"$t".vsix)" = "1" || continue
+            f=$(ls dist/*-"$t".vsix)
+            id=$(unzip -p "$f" extension.vsixmanifest | grep -o '<Identity [^>]*>' | head -n 1 || true)
+            test -n "$id" || { echo "$f has no extension.vsixmanifest with an Identity"; exit 1; }
+            inside=$(printf '%s' "$id" | grep -o ' TargetPlatform="[^"]*"' | cut -d '"' -f 2 || true)
+            test "$inside" = "$t" || { echo "$f is named for $t but is built for ${inside:-no system}"; exit 1; }
+            version=$(printf '%s' "$id" | grep -o ' Version="[^"]*"' | cut -d '"' -f 2 || true)
+            test "$version" = "${TAG#v}" || { echo "$f is version $version, but the release is $TAG"; exit 1; }
+          done
       - name: Make sure the publisher name exists on Open VSX
         if: env.OVSX_PAT != ''
         run: npx --yes ovsx@1.4.0 create-namespace clumsyboss || echo "The name exists already, or could not be created. The next step will tell."
       - name: Publish to Open VSX
-        run: npx --yes ovsx@1.4.0 publish --packagePath dist/*.vsix
+        run: |
+          for f in dist/*.vsix; do
+            npx --yes ovsx@1.4.0 publish --skip-duplicate --packagePath "$f"
+          done

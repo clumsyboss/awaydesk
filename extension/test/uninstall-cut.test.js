@@ -32,7 +32,7 @@ function cutAfter(after) {
   const copy = path.join(w.ROOT, '0.1.0')
   return new Promise((resolve) => {
     const env = Object.assign({}, process.env, { AWAYDESK_CUT_AFTER: after })
-    const child = cp.spawn(path.join(copy, 'node', 'node.exe'), ['-r', path.join(__dirname, 'cut-child.js'), path.join(copy, 'hub', 'src', 'remove.js'), '--yes', '--json'], { cwd: path.join(copy, 'hub'), env, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true })
+    const child = cp.spawn(w.nodeIn(copy), ['-r', path.join(__dirname, 'cut-child.js'), path.join(copy, 'hub', 'src', 'remove.js'), '--yes', '--json'], { cwd: path.join(copy, 'hub'), env, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true })
     started.push(child)
     const seen = []
     let out = ''

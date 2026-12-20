@@ -89,6 +89,21 @@ class Drafts {
     })
   }
 
+  restore(key: string, sent: Draft) {
+    this.update(key, (d) => ({
+      text: [sent.text, d.text].filter((t) => t.trim()).join("\n\n"),
+      files: [
+        ...sent.files
+          .filter((f) => f.sent)
+          .map((f) => ({
+            ...f,
+            preview: isImage(f) ? uploadUrl(f.sent!.id) : undefined,
+          })),
+        ...d.files,
+      ],
+    }))
+  }
+
   clear(key: string) {
     for (const f of this.get(key).files) forget(f)
     this.drafts.delete(key)

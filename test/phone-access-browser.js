@@ -182,6 +182,7 @@ const SECTION = '(() => { const h = [...document.querySelectorAll("h2")].find((e
 const sectionText = (b) => b.ev('(() => { const s = ' + SECTION + '; return s ? s.innerText : null })()')
 const sheetText = (b) => b.ev('(() => { const s = document.querySelector("[data-slot=sheet-content]"); return s ? s.innerText : null })()')
 const sheetOpen = (b) => b.ev('!!document.querySelector("[data-slot=sheet-content]")')
+const openTech = (b) => b.ev('(() => { const t = document.querySelector("[data-testid=phone-access-details]"); if (t && t.getAttribute("aria-expanded") !== "true") t.click(); return !!t })()')
 const inSection = (b, js) => b.ev('(() => { const s = ' + SECTION + '; return s ? (' + js + ') : null })()')
 const dead = (sel) => '(() => { const e = document.querySelector(' + JSON.stringify(sel) + '); return !!e && (e.disabled === true || e.getAttribute("aria-disabled") === "true" || e.hasAttribute("data-disabled")) })()'
 const showSection = (b) => b.ev('(() => { const s = ' + SECTION + '; s.scrollIntoView({ block: "start" }); return true })()').then(() => sleep(200))
@@ -233,7 +234,7 @@ async function main() {
       ['connecting', { state: 'connecting' }, /Connecting/, /connecting/],
       ['on', {}, /\bOn\b/, /can reach this PC from anywhere/],
       ['problem', { state: 'problem', problem: 'The relay refused this PC: it is blocked.' }, /Problem/, /The relay refused this PC: it is blocked\./],
-      ['warning', { warning: 'A certificate for this PC’s address appeared in the public logs that this PC did not ask for.', cert: { ...BASE.cert, renewalFailed: true } }, /A certificate was made for your address that this PC did not ask for/, /The certificate could not be renewed/],
+      ['warning', { warning: 'A certificate for this PC’s address appeared in the public logs that this PC did not ask for.', cert: { ...BASE.cert, renewalFailed: true } }, /Turn Remote access off now/, /Someone with control of the domain/],
       ['not-set-up', { setUp: false, on: false, state: 'off', host: null, cert: null, watch: null }, /Not set up/, /npm run pipe:setup/],
     ]
     for (const dark of [false, true]) {
@@ -244,12 +245,22 @@ async function main() {
         if (!dark) {
           check('state "' + name + '" is shown in words', !!t)
           if (name === 'off') check('off: the switch is off, and Connect a device is dead with the reason', !(await switchOn(b)) && await b.ev('(() => { const e = [...document.querySelectorAll("button")].find((x) => x.innerText.trim() === "Connect a device"); return !!e && e.disabled })()') && /Turn Remote access on to connect a device/.test(t))
+          const openDetails = () => b.ev('(() => { const t = document.querySelector("[data-testid=phone-access-details]"); if (t && t.getAttribute("aria-expanded") !== "true") t.click(); return !!t })()')
+          if (name === 'on') {
+            check('on: the verdict comes first, "Remote access is safe to use", and the technical lines are folded', /Remote access is safe to use/.test(t) && !/The certificate ends on/.test(t) && await openDetails(), t)
+            await until(async () => /The certificate ends on/.test(await sectionText(b)), 5000, 'details open')
+            const tOpen = await sectionText(b)
+            check('on: small print says when the certificate ends and when the public logs were last checked', (tOpen.includes('The certificate ends on ' + endText('en-GB')) || tOpen.includes('The certificate ends on ' + endText('en-US'))) && /last checked 3 h ago/.test(tOpen), tOpen)
+          }
           if (name === 'on') {
             check('on: the address shows with its secret part dotted out (the label sent unmasked is never shown)', /••••••\.pcid123\.example\.test/.test(t) && !/vubxyz23/.test(t), t)
-            check('on: small print says when the certificate ends and when the public logs were last checked', (t.includes('The certificate ends on ' + endText('en-GB')) || t.includes('The certificate ends on ' + endText('en-US'))) && /last checked 3 h ago/.test(t), t)
             check('on: the switch is on', await switchOn(b))
           }
-          if (name === 'warning') check('a warning and a failed renewal are shown clearly, with what to do', /Turn Remote access off/.test(t) && /still works for some days/.test(t))
+          if (name === 'warning') {
+            await openDetails()
+            const tw = await until(async () => { const x = await sectionText(b); return /still works for some days/.test(x) ? x : null }, 5000, 'warning details')
+            check('a warning: "Turn Remote access off now" first, with what to do; the warning and the failed renewal under Technical details', /Turn Remote access off now/.test(t) && !!tw && /A certificate was made for your address that this PC did not ask for/.test(tw) && /The certificate could not be renewed/.test(tw), tw)
+          }
           if (name === 'not-set-up') check('not set up: the switch cannot be turned on', await b.ev(dead(SW)))
         }
         await showSection(b)
@@ -331,7 +342,12 @@ async function main() {
       else await b.wide(dark)
       for (const [name, patch, word, wants, notices] of svcStates) {
         setState(patch)
-        const t = await until(async () => { const x = await sectionText(b); return x && (await wordOf()) === word && norm(x).includes(norm(wants.find((w) => typeof w === 'string') || word)) ? x : null }, 6000, 'service state ' + name + ' ' + view)
+        if (name.startsWith('waiting') && !dark) {
+          const shown = await until(async () => (await wordOf()) === 'Waiting' && await inSection(b, '(() => { const r = s.querySelector("[data-testid=phone-access-retry]"); const c = s.querySelector("[data-slot=collapsible-content]"); return { retry: r ? r.innerText : null, folded: !c || c.offsetHeight === 0 || c.hidden } })()'), 6000, 'waiting, folded ' + name + ' ' + view)
+          const wantRetry = name !== 'waiting-places-taken'
+          check('service mode, ' + name + ' (' + view + '): with Technical details folded, ' + (wantRetry ? 'the "asks the service again" time is still in sight' : 'no separate retry line (the time is in the sentence)'), shown.folded && (wantRetry ? /This PC asks the service again on /.test(shown.retry || '') : shown.retry === null), JSON.stringify(shown))
+        }
+        const t = await until(async () => { await openTech(b); const x = await sectionText(b); return x && (await wordOf()) === word && norm(x).includes(norm(wants.find((w) => typeof w === 'string') || word)) ? x : null }, 6000, 'service state ' + name + ' ' + view)
         await showSection(b)
         const flat = norm(t)
         const missing = wants.filter((w) => (typeof w === 'string' ? !flat.includes(norm(w)) : !w.test(flat)))
@@ -354,7 +370,7 @@ async function main() {
     await until(async () => (await wordOf()) === 'Problem', 6000, 'the renewal sentence without its kind')
     check('service mode: the renewal sentence without the kind "renewal" is the red Problem, not a notice (no guessing from words)', (await noticeCount()) === 0)
     setState({ warning: SVT.mismatch, service: svc({ lastError: { code: 'info-mismatch', at: Date.now(), text: null } }) })
-    await until(async () => /A certificate was made for your address/.test((await sectionText(b)) || ''), 6000, 'the mismatch sentence without its kind')
+    await until(async () => { await openTech(b); return /A certificate was made for your address/.test((await sectionText(b)) || '') }, 6000, 'the mismatch sentence without its kind')
     check('service mode: the another-domain sentence without the kind "mismatch" is under the certificate title (no guessing from words)', !/named another domain than this Hub expects/.test(await sectionText(b)))
     setState({})
 

@@ -8,15 +8,24 @@ import { ScreenMotion } from "@/components/screen-motion"
 import { useLingering } from "@/components/use-lingering"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { ViewScreen } from "@/components/view-screen"
+import { ReachBanner, useNeedsYouBadge } from "@/components/reach-banner"
 import { desk, side } from "@/core/desk"
 import { toast, Toaster } from "@/components/ui/toast"
 import { FileLayers } from "@/components/files/layers"
 import { Viewer } from "@/components/viewer/viewer"
 import { pairingWords } from "@/core/confirmations"
-import { hub, type Notice } from "@/core/hub"
+import { sharedName, sharingEndedText, sharingEndedTitle } from "@/core/apps"
+import {
+  hub,
+  NOT_CONFIRMED_TEXT,
+  OFFLINE_TEXT,
+  OFFLINE_TITLE,
+  type Notice,
+} from "@/core/hub"
 import { pinOutcome } from "@/core/pinning"
 import { navigation } from "@/core/navigation"
 import { whenText } from "@/core/schedules"
+import { SIGN_IN_RESTORED } from "@/core/sign-in-copy"
 import { useHubNotice, useOverlay, useView } from "@/core/use-hub"
 
 export function App() {
@@ -71,8 +80,29 @@ export function App() {
         description: n.name || undefined,
         type: "info",
       })
-    else if (n.type === "info")
+    else if (n.type === "offline")
+      toast.add({
+        title: OFFLINE_TITLE,
+        description: OFFLINE_TEXT,
+        type: "warning",
+      })
+    else if (n.type === "notConfirmed")
+      toast.add({
+        title: OFFLINE_TITLE,
+        description: NOT_CONFIRMED_TEXT,
+        type: "warning",
+      })
+    else if (n.type === "sharingEnded") {
+      if (hub.getState().features.shareNotes)
+        toast.add({
+          title: sharingEndedTitle(sharedName(n.port)),
+          description: sharingEndedText(n.why),
+          type: "info",
+        })
+    } else if (n.type === "info")
       toast.add({ title: n.title, description: n.text, type: "warning" })
+    else if (n.type === "signInRestored")
+      toast.add({ description: SIGN_IN_RESTORED, type: "info" })
     else if (n.type === "pushTested")
       toast.add(
         n.ok
@@ -92,6 +122,7 @@ export function App() {
       })
   }, [])
   useHubNotice(onNotice)
+  useNeedsYouBadge()
   React.useEffect(() => hub.setOrigin(navigation.askedFrom), [])
 
   return (
@@ -111,6 +142,7 @@ export function App() {
         {viewers.map(({ item, key, leaving }) => (
           <Viewer key={key} spec={item.spec} leaving={leaving} />
         ))}
+        <ReachBanner />
         <Toaster />
       </TooltipProvider>
     </ConfirmProvider>

@@ -69,7 +69,7 @@ async function main() {
   check('with the Switcher there: it is asked to open its pop-up for the command, and nothing is said', r1.result === 'opened' && opens.length === 1 &&
     JSON.stringify(opens[0]) === JSON.stringify({ reason: 'command', v: 1, op: 'open' }) && fake.messages.length === 0, JSON.stringify(opens))
   let st = await state()
-  check('before setup: stage new, nothing to show, on Windows', st.stage === 'new' && st.problem === null && st.access === false && st.devices.length === 0 && st.pairing === null && st.platform === 'windows', JSON.stringify(st))
+  check('before setup: stage new, nothing to show, on this system (windows, or mac on a Mac)', st.stage === 'new' && st.problem === null && st.access === false && st.devices.length === 0 && st.pairing === null && st.platform === (w.MAC ? 'mac' : 'windows'), JSON.stringify(st))
 
   console.log('-- set up, with Remote access set up and off --')
   const su = await fake.setUpPc()

@@ -2,7 +2,7 @@ const cp = require('child_process')
 const fs = require('fs')
 
 const CANDIDATES = ['tailscale', 'C:\\Program Files\\Tailscale\\tailscale.exe',
-  '/Applications/Tailscale.app/Contents/MacOS/Tailscale', '/usr/bin/tailscale', '/usr/local/bin/tailscale']
+  '/Applications/Tailscale.app/Contents/MacOS/Tailscale', '/usr/bin/tailscale', '/usr/local/bin/tailscale', '/opt/homebrew/bin/tailscale']
 
 let bin
 function tailscaleBin() {

@@ -160,6 +160,10 @@ const msgsOf = (evs) => evs.filter((e) => e.kind === 'user' || e.kind === 'assis
     check('a page that runs out of time still moves back at least one line', byTime.before < byTime.end)
     const t = await allPages(f, { ms: 0 })
     check('so paging always reaches the start', msgsOf(t.events) === 21 && t.pages[0].before === 0)
+    const mid = (await readBack(f, { bytes: 4 * 1024 * 1024 })).before
+    const late = await readBack(f, { ms: -1, before: mid })
+    const tl = await allPages(f, { ms: -1 })
+    check('an earlier page that is out of time at once still moves back, and paging reaches the start', late.before < mid && msgsOf(tl.events) === 21 && tl.pages[0].before === 0 && tl.pages.length < 10000, late.before + ' of ' + mid + ', ' + tl.pages.length + ' pages')
     const lots = write('lots.jsonl', Array.from({ length: 2000 }, (_, i) => use('toolu_l' + i, 'echo ' + i)))
     const byEvents = await readBack(lots)
     check('it stops at 600 events when they are not messages', byEvents.events.length === 600 && byEvents.more)

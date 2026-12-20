@@ -22,6 +22,7 @@ function runner(p, cur) {
   }
   add(nodes, process.execPath)
   if (!hubs.length) return null
+  if (nodes[0] !== process.execPath) copy.runnable(nodes[0], p.platform)
   return { node: nodes[0], hub: hubs[0] }
 }
 
@@ -29,8 +30,13 @@ const LAST = ['uninstall.json', 'editors.json']
 
 const isFile = (f) => { try { return fs.statSync(f).isFile() } catch { return false } }
 
+function startupFolder(p) {
+  if ((p.platform || process.platform) !== 'win32') return path.join(p.home, 'Library', 'LaunchAgents')
+  return path.join(p.env.APPDATA || path.join(p.home, 'AppData', 'Roaming'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup')
+}
+
 function signInOffNow(p, ran) {
-  const startup = path.join(p.env.APPDATA || path.join(p.home, 'AppData', 'Roaming'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup')
+  const startup = startupFolder(p)
   for (const hubDir of [ran && ran.hub, p.bundle && p.bundle.hub]) {
     if (!hubDir || !fs.existsSync(path.join(hubDir, 'src', 'autostart.js'))) continue
     try { return require(path.join(hubDir, 'src', 'autostart.js')).signInStep(startup) } catch (e) { return { ok: false, changed: false, text: 'Could not be done: ' + ((e && e.message) || e) } }
@@ -83,4 +89,4 @@ async function removeAll(p, o) {
   return { result, steps, code, ran, rootGone, kept, signIn, out: code === 0 ? '' : out }
 }
 
-module.exports = { removeAll, runner, LAST }
+module.exports = { removeAll, runner, startupFolder, LAST }

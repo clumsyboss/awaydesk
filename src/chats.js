@@ -298,7 +298,7 @@ async function readBack(file, o) {
         count += evs.length
         for (const ev of evs) if (ev.kind === 'user' || ev.kind === 'assistant') msgs++
         lines.push({ evs, keys: placeKeys(r), start: x.start, len: x.line.length })
-      } else if (!lines.length) lines.push({ evs: [], keys: [], start: x.start, len: 0 })
+      } else if (!lines.length && x.start < hi) lines.push({ evs: [], keys: [], start: x.start, len: 0 })
       before = x.start
       if (msgs >= L.msgs || count >= L.events) break
       if (lines.length && Date.now() - t0 > L.ms) break

@@ -45,6 +45,24 @@ check('too many tries and paused are told apart', (await P.redeemTicket(T, spy(4
 r = await P.redeemTicket(T, async () => { throw new TypeError('Failed to fetch') })
 check('no connection is its own case', r.ok === false && r.reason === 'unreachable')
 
+const copySpy = () => { const c = { forgot: 0, forget: () => { c.forgot++ } }; return c }
+let cs = copySpy()
+r = await P.redeemTicket(T, spy(200, { ok: true }), cs)
+check('a ticket that signs in forgets the copy the page kept', r.ok === true && cs.forgot === 1)
+cs = copySpy()
+await P.redeemTicket(T, spy(403, { ok: false, reason: 'invalid' }), cs)
+await P.redeemTicket(T, spy(429, { ok: false, reason: 'tooMany' }), cs)
+await P.redeemTicket(T, async () => { throw new TypeError('Failed to fetch') }, cs)
+check('... a ticket that doesn\'t (used, too many, no answer) keeps it', cs.forgot === 0)
+cs = copySpy()
+let rc = await P.redeemCode('123456', spy(200, { ok: true }), cs)
+check('a 6-digit code that signs in: ok, sent to /pair as JSON, and the copy forgotten', rc === 'ok' && sent.url === '/pair' && sent.init.method === 'POST' &&
+  JSON.stringify(JSON.parse(sent.init.body)) === JSON.stringify({ code: '123456' }) && sent.init.headers['Content-Type'] === 'application/json' && cs.forgot === 1)
+cs = copySpy()
+rc = await P.redeemCode('123456', spy(403, { ok: false }), cs)
+const rc2 = await P.redeemCode('123456', async () => { throw new TypeError('Failed to fetch') }, cs)
+check('... a code refused, or no answer: told apart, and the copy kept', rc === 'refused' && rc2 === 'unreachable' && cs.forgot === 0)
+
 console.log('core: what the pair screen says')
 const W = C.pairingWords
 check('a used or run-out code: says so, and to make a new QR code on the PC or on a signed-in device', /used or has run out/.test(P.redeemFailureText('invalid', 'pipe')) &&

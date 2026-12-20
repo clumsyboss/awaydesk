@@ -4,6 +4,7 @@ const { FileError, Jobs, key, parseDiff, onlyFiles, looksBinary } = require('./f
 const { GitFail, SAFE, findGit, gitEnv, runGit, openRepo, filteredPaths, filterNote, NO_GIT, NOT_REPO } = require('./gitrun')
 
 const WIN = process.platform === 'win32'
+const FOLD = WIN || process.platform === 'darwin'
 const TIMEOUT_MS = 10000
 const LIST_CAP = 4 * 1024 * 1024
 const DIFF_CAP = 4 * 1024 * 1024
@@ -93,8 +94,7 @@ class GitReader {
     if (typeof top !== 'string' || !top) return null
     let rel = top
     if (ctx.prefix) {
-      const head = top.slice(0, ctx.prefix.length)
-      if (WIN ? head.toLowerCase() !== ctx.prefix.toLowerCase() : head !== ctx.prefix) return null
+      if (!samePrefix(top, ctx.prefix)) return null
       rel = top.slice(ctx.prefix.length)
     }
     return (await this.allowed(ctx, rel)) ? rel : null
@@ -344,9 +344,9 @@ function hunksOf(r) {
   return d
 }
 
-function samePrefix(top, prefix) {
+function samePrefix(top, prefix, fold = FOLD) {
   const head = top.slice(0, prefix.length)
-  return WIN ? head.toLowerCase() === prefix.toLowerCase() : head === prefix
+  return fold ? head.toLowerCase() === prefix.toLowerCase() : head === prefix
 }
 
 function fields(rec, n) {
@@ -375,4 +375,4 @@ function answer(reader, m) {
 }
 const GIT_REQUESTS = ['gitSummary', 'gitStatus', 'gitFileDiff', 'gitLog', 'gitCommit', 'gitCommitDiff']
 
-module.exports = { GitReader, GitFail, GIT_REQUESTS, answer, findGit, gitEnv, relParts, SAFE, COMMIT_RE, LOG_MAX, SKIP_MAX, MAX_FILES }
+module.exports = { GitReader, GitFail, GIT_REQUESTS, answer, findGit, gitEnv, relParts, samePrefix, SAFE, COMMIT_RE, LOG_MAX, SKIP_MAX, MAX_FILES }

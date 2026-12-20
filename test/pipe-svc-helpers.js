@@ -22,8 +22,8 @@ function fakeIssuer(o) {
     return { pass, passSig: crypto.sign(null, Buffer.from('hubpipe-pass-v1\n' + pass), fake.passKey.privateKey).toString('base64url'), passExp: exp }
   }
   fake.issue = async (csr, extra) => {
-    const name = acme.crypto.readCsrDomains(csr).altNames[0]
-    const leaf = CA.signCsr(csr, [name], (extra && extra.days) || 90)
+    const names = acme.crypto.readCsrDomains(csr).altNames
+    const leaf = CA.signCsr(csr, names, (extra && extra.days) || 90)
     return leaf
   }
   fake.ready = async (p, extra) => Object.assign({ state: 'ready', cert: await fake.issue(p.csr, extra), notAfter: Date.now() + 90 * 86400000 }, fake.pass(p.pcid, p.pub, Date.now() + 7 * 86400000), (extra && extra.body) || {})
@@ -46,10 +46,11 @@ function fakeIssuer(o) {
     if (req.op === 'forget') return reply(200, { ok: true })
     if (req.op === 'pass') return reply(200, fake.pass(p.pcid, p.pub, Date.now() + 7 * 86400000))
     const k = csrKeyHex(p.csr)
+    const names = acme.crypto.readCsrDomains(p.csr).altNames.join(',')
     const kept = fake.stored[p.pcid]
-    if (kept && kept.key === k) return reply(200, kept.body)
+    if (kept && kept.key === k && (kept.names == null || kept.names === names)) return reply(200, kept.body)
     const body = await fake.ready(p)
-    fake.stored[p.pcid] = { key: k, body }
+    fake.stored[p.pcid] = { key: k, names, body }
     return reply(200, body)
   }
   return fake
@@ -92,7 +93,7 @@ function fakeRelay(ctl) {
         const d = ctl.deny.length ? ctl.deny.shift() : null
         if (d) { reply({ t: 'denied', code: d }); setImmediate(() => this.close(4003)) } else reply({ t: 'challenge', nonce: 'n' })
       }
-      if (m.t === 'prove') reply({ t: 'ready', session: '0123456789abcdef', dataToken: 'a'.repeat(64), host: 'x', pool: 1 })
+      if (m.t === 'prove') reply(Object.assign({ t: 'ready', session: '0123456789abcdef', dataToken: 'a'.repeat(64), host: 'x', pool: 1 }, ctl.appsDomain ? { appsDomain: ctl.appsDomain } : {}))
       if (m.t === 'forget') setImmediate(() => this.close(1000))
     }
     ping() { setImmediate(() => this.emit('pong')) }
@@ -111,6 +112,7 @@ function fakePublicDns(getInfo, o) {
       let list = []
       if (name === d) list = info.caa['@'].map(parseCaa)
       else if (name === 'relay.' + d) list = info.caa.relay.map(parseCaa)
+      else if (info.appsDomain && name === info.appsDomain && info.caa.apps) list = info.caa.apps.map(parseCaa)
       if (this.wrong && name === d) list = list.concat([parseCaa('0 issue "other-ca.example"')])
       return [list, list]
     },

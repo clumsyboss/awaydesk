@@ -1,5 +1,13 @@
 import * as React from "react"
-import { AlertTriangleIcon, InfoIcon, QrCodeIcon, RotateCcwIcon } from "lucide-react"
+import {
+  AlertTriangleIcon,
+  ChevronDownIcon,
+  InfoIcon,
+  QrCodeIcon,
+  RotateCcwIcon,
+  ShieldAlertIcon,
+  ShieldCheckIcon,
+} from "lucide-react"
 import { cn } from "cn"
 
 import { useConfirm } from "@/components/confirm"
@@ -12,6 +20,11 @@ import {
 } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible"
 import {
   Field,
   FieldContent,
@@ -45,6 +58,10 @@ import {
   phoneAccessWords as words,
   rememberUnderstood,
   smallPrint,
+  retryLine,
+  verdict,
+  verdictWords,
+  type PipeState,
   stateView,
   switchOnWhy,
   warnings,
@@ -115,6 +132,7 @@ export function PhoneAccess() {
   const why = switchOnWhy(p, via)
   const mayConnect = canConnectPhone(p)
   const host = addressShown(p)
+  const judged = useHub((s) => s.features.securityVerdict)
 
   return (
     <Section title={words.title}>
@@ -190,13 +208,17 @@ export function PhoneAccess() {
               </Alert>
             ))}
 
-            {warnings(p).map((w) => (
-              <Alert key={w.title} variant="destructive">
-                <AlertTriangleIcon />
-                <AlertTitle>{w.title}</AlertTitle>
-                <AlertDescription>{w.text}</AlertDescription>
-              </Alert>
-            ))}
+            {judged ? (
+              <SecurityPart p={p} />
+            ) : (
+              warnings(p).map((w) => (
+                <Alert key={w.title} variant="destructive">
+                  <AlertTriangleIcon />
+                  <AlertTitle>{w.title}</AlertTitle>
+                  <AlertDescription>{w.text}</AlertDescription>
+                </Alert>
+              ))
+            )}
 
             <FieldSeparator />
             <div className="flex flex-col gap-2">
@@ -238,7 +260,7 @@ export function PhoneAccess() {
               </>
             )}
 
-            {smallPrint(p).length > 0 && (
+            {!judged && smallPrint(p).length > 0 && (
               <div
                 className="flex flex-col gap-0.5 text-xs text-muted-foreground"
                 data-testid="phone-access-small"
@@ -262,6 +284,69 @@ export function PhoneAccess() {
         onUnderstood={understood}
       />
     </Section>
+  )
+}
+
+function SecurityPart({ p }: { p: PipeState }) {
+  const v = verdict(p)
+  const warned = warnings(p)
+  const retry = retryLine(p)
+  const small = smallPrint(p, undefined, false)
+  const Icon = v?.tone === "good" ? ShieldCheckIcon : ShieldAlertIcon
+  return (
+    <>
+      {v && (
+        <Alert
+          variant={v.tone === "bad" ? "destructive" : "default"}
+          data-testid="phone-access-verdict"
+          data-tone={v.tone}
+        >
+          <Icon
+            className={cn(
+              v.tone === "good" && "text-emerald-600 dark:text-emerald-400",
+              v.tone === "warn" && "text-amber-600 dark:text-amber-400"
+            )}
+          />
+          <AlertTitle>{v.title}</AlertTitle>
+          {v.text && <AlertDescription>{v.text}</AlertDescription>}
+        </Alert>
+      )}
+      {retry && (
+        <p className="text-xs text-muted-foreground" data-testid="phone-access-retry">
+          {retry}
+        </p>
+      )}
+      {(warned.length > 0 || small.length > 0) && (
+        <Collapsible className="flex flex-col gap-2">
+          <CollapsibleTrigger
+            className="group/tech flex w-full items-center gap-1.5 text-left text-xs font-medium text-muted-foreground"
+            data-testid="phone-access-details"
+          >
+            <ChevronDownIcon className="size-3.5 transition-transform group-data-panel-open/tech:rotate-180" />
+            {verdictWords.details}
+          </CollapsibleTrigger>
+          <CollapsibleContent className="flex flex-col gap-2">
+            {warned.map((w) => (
+              <Alert key={w.title} variant="destructive">
+                <AlertTriangleIcon />
+                <AlertTitle>{w.title}</AlertTitle>
+                <AlertDescription>{w.text}</AlertDescription>
+              </Alert>
+            ))}
+            {small.length > 0 && (
+              <div
+                className="flex flex-col gap-0.5 text-xs text-muted-foreground"
+                data-testid="phone-access-small"
+              >
+                {small.map((line) => (
+                  <p key={line}>{line}</p>
+                ))}
+              </div>
+            )}
+          </CollapsibleContent>
+        </Collapsible>
+      )}
+    </>
   )
 }
 

@@ -83,7 +83,7 @@ async function main() {
     const ask = await until(() => s.events.find((e) => e.kind === 'permission'))
     check('a prompt reaches Claude, and a permission question comes back', log.prompts[0] === 'Create hello.txt' && !!ask &&
       ask.title === 'Claude wants to create hello.txt' && ask.detail.includes('hello.txt') && ask.detail.includes('hi'))
-    check('the session waits for the answer', s.status === 'waiting' && s.summary().waiting === 1)
+    check('the session waits for the answer', s.status === 'waiting' && s.summary().asking === 1 && !('waiting' in s.summary()))
     check('the reply streams in as it is written', deltas[0] === 'Writ')
     check('it runs as the live account, whatever window started the hub', !('CLAUDE_CONFIG_DIR' in log.options.env) &&
       log.options.model === 'haiku' && log.options.includePartialMessages === true)
@@ -182,9 +182,14 @@ async function main() {
     const ask = await until(() => inbox.find((m) => m.type === 'event' && m.event.kind === 'permission'))
     check('starting a chat from the page streams its question back', !!started && !!ask && ask.id === started.id)
     check('a request to skip permission checks is ignored (the user\'s own default applies)', log.options.permissionMode === undefined)
+    const rowOf = (pred) => until(() => inbox.filter((m) => m.type === 'sessions').map((m) => m.sessions.find((x) => x.id === started.id)).find((x) => x && pred(x)))
+    const askingRow = await rowOf((x) => x.status === 'waiting')
+    check('a chat asking for permission goes to the page with its open questions counted apart, never as waiting for a reset', !!askingRow && !('waiting' in askingRow) && askingRow.asking === 1, JSON.stringify(askingRow))
     ws.send(JSON.stringify({ type: 'answer', id: started.id, reqId: ask.event.reqId, allow: true }))
     const done = await until(() => inbox.find((m) => m.type === 'event' && m.event.kind === 'done'))
     check('Allow from the page finishes the turn', !!done && log.answers[0].behavior === 'allow')
+    const idleRow = await rowOf((x) => x.status === 'idle')
+    check('... and once answered it has no waiting either (a 0 there was drawn on the page)', !!idleRow && !('waiting' in idleRow) && idleRow.asking === 0, JSON.stringify(idleRow))
     ws.send(JSON.stringify({ type: 'open', id: started.id }))
     const hist = await until(() => inbox.find((m) => m.type === 'history'))
     check('opening a session sends its history', hist && hist.events.some((e) => e.kind === 'user') && hist.events.some((e) => e.kind === 'assistant'))
@@ -1191,7 +1196,9 @@ async function main() {
       check('removeAllIn answers for a data folder directly', removeAllIn(lockHome).removed === 0 && removeAllIn('').ok === false)
     }
 
-    const app = createServer({ token: 'a'.repeat(64), hookSecret: 'f'.repeat(64), hub: new Hub({ queryFn: fakeQuery({ prompts: [], answers: [] }) }),
+    const bridgeHub = new Hub({ queryFn: fakeQuery({ prompts: [], answers: [] }) })
+    const bridgeLog = []
+    const app = createServer({ token: 'a'.repeat(64), hookSecret: 'f'.repeat(64), hub: bridgeHub, log: (l) => bridgeLog.push(l),
       playground: dir, devicesPath: path.join(dir, 'bridge-devices.json'), statePath: path.join(dir, 'state.json') })
     const [{ port }] = await app.listen(['127.0.0.1'], 0)
     const cookieOf = (r) => { const m = /hub=([a-f0-9]{64})/.exec((r.headers['set-cookie'] || [''])[0]); return m ? m[1] : null }
@@ -1226,6 +1233,8 @@ async function main() {
     check('typed on the new device, it signs that device in', r.status === 200 && !!paired)
     const listed = await until(() => got.filter((m) => m.type === 'devices').find((m) => m.devices.length === 3))
     check('and every phone\'s list shows it', !!listed)
+    const usedNote = await until(() => got.find((m) => m.type === 'pairCodeEnded'))
+    check('the devices are told the code was used (with its end time, to match the card)', !!usedNote && usedNote.why === 'used' && usedNote.expiresAt === pc.expiresAt, JSON.stringify(usedNote))
     const newId = listed.devices.find((d) => d.id !== hello.me && !hello.devices.some((x) => x.id === d.id)).id
     const ws2 = new WebSocket('ws://127.0.0.1:' + port + '/ws', { headers: { Cookie: 'hub=' + paired, Origin: 'http://127.0.0.1:' + port } })
     const got2 = []
@@ -1242,6 +1251,39 @@ async function main() {
     r = await request(port, '/?t=' + 'a'.repeat(64), { 'User-Agent': 'Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile/15E148 Safari/604.1' })
     const padList = await until(() => got.filter((m) => m.type === 'devices').find((m) => m.devices.some((d) => d.kind === 'tablet')))
     check('a device signed in with the printed link gets its kind from its browser, and every phone\'s list shows it', !!cookieOf(r) && !!padList && padList.devices.find((d) => /iPad/.test(d.name)).kind === 'tablet')
+
+    const flags = require('../src/features')
+    check('the hello says which features are on: every one', JSON.stringify(hello.features) === JSON.stringify(flags.enabled()) && flags.FEATURES.every((f) => hello.features[f] === true))
+    check('the hello says the Hub answers acks', hello.acks === true)
+    got.length = 0
+    ws.send(JSON.stringify({ type: 'send', id: 'no-such-chat', text: 'made-up', ack: 'k1a2' }))
+    ws.send(JSON.stringify({ type: 'answer', id: 'no-such-chat', reqId: 'r', allow: false, ack: 'k3' }))
+    ws.send(JSON.stringify({ type: 'send', id: 'no-such-chat', text: 'made-up', ack: 'Not<plain>' }))
+    ws.send(JSON.stringify({ type: 'send', id: 'no-such-chat', text: 'made-up' }))
+    await until(() => got.filter((m) => m.type === 'ack').length >= 2)
+    await new Promise((res) => setTimeout(res, 300))
+    check('each message with an ack gets it back at once, even for a chat that is not there; a malformed ack or none gets nothing', got.filter((m) => m.type === 'ack').map((m) => m.ack).join() === 'k1a2,k3', JSON.stringify(got.filter((m) => m.type === 'ack')))
+    r = await pairPost(pc.code)
+    check('a code used already says it has ended', r.status === 403 && JSON.parse(r.body).reason === 'ended')
+    got.length = 0
+    ws.send(JSON.stringify({ type: 'pairCode' }))
+    const pc3 = await until(() => got.find((m) => m.type === 'pairCode'))
+    const wrongCode = pc3.code === '000000' ? '111111' : '000000'
+    const tries = []
+    for (let i = 0; i < 5; i++) tries.push(JSON.parse((await pairPost(wrongCode)).body).reason)
+    check('a wrong code says it is wrong, and the try that uses up the last one says too many tries', tries.join() === 'wrong,wrong,wrong,wrong,tooMany', tries.join())
+    const stoppedNote = await until(() => got.find((m) => m.type === 'pairCodeEnded'))
+    check('... and the devices are told that code stopped, once, after its last try', !!stoppedNote && stoppedNote.why === 'tooMany' && stoppedNote.expiresAt === pc3.expiresAt && got.filter((m) => m.type === 'pairCodeEnded').length === 1, JSON.stringify(got.filter((m) => m.type === 'pairCodeEnded')))
+    r = await pairPost(pc3.code)
+    check('after too many wrong tries even the right code is refused, saying so', r.status === 403 && JSON.parse(r.body).reason === 'tooMany')
+    const realGet = bridgeHub.get
+    bridgeHub.get = () => { throw Object.assign(new Error('EPERM: operation not permitted, open C:\\made-up\\secret.txt'), { code: 'EPERM' }) }
+    got.length = 0
+    ws.send(JSON.stringify({ type: 'stop', id: 'any' }))
+    const oops = await until(() => got.find((m) => m.type === 'error'))
+    bridgeHub.get = realGet
+    check('a fault nobody planned for: the device gets plain words, never the program\'s error', !!oops && oops.text === require('../src/server').UNEXPECTED && !/EPERM|made-up|secret/.test(JSON.stringify(oops)), oops && oops.text)
+    check('... and the log has its kind and what was asked, not the error text', bridgeLog.some((l) => l === 'a stop request from a device failed (EPERM)') && !bridgeLog.some((l) => /made-up/.test(l)))
     ws.close()
     await app.close()
 
@@ -1357,6 +1399,35 @@ async function main() {
     const back = JSON.parse(fs.readFileSync(file, 'utf8'))
     check('uninstall takes out only the hub\'s hooks', r.changed && !hooks.installed(back) &&
       JSON.stringify(back) === JSON.stringify(JSON.parse(original)))
+    {
+      const asked = new Map()
+      const real = { statSync: fs.statSync, writeFileSync: fs.writeFileSync, chmodSync: fs.chmodSync }
+      fs.statSync = function (p, ...rest) {
+        const st = real.statSync.call(fs, p, ...rest)
+        return p === file && st ? Object.assign(Object.create(Object.getPrototypeOf(st)), st, { mode: (st.mode & ~0o777) | 0o600 }) : st
+      }
+      fs.writeFileSync = function (p, data, opt) { if (typeof p === 'string' && p !== file) asked.set(p, opt && typeof opt === 'object' ? opt.mode : undefined); return real.writeFileSync.apply(fs, arguments) }
+      fs.chmodSync = function (p, m) { if (typeof p === 'string') asked.set(p, m); return real.chmodSync.apply(fs, arguments) }
+      let ri, ru
+      try { ri = hooks.install({ file, port: 7311, secret }); ru = hooks.uninstall({ file }) } finally { Object.assign(fs, real) }
+      const modes = [...asked.entries()].map(([p, m]) => path.basename(p) + ':' + (m === undefined ? 'none' : (m & 0o777).toString(8)))
+      const keys = [...asked.keys()].map((p) => path.basename(p))
+      check('a settings file that was 600 is written as 600, and its kept copies too (the modes asked for)', ri.changed && ru.changed &&
+        keys.some((k) => k.includes('.tmp-')) && keys.some((k) => k.includes('.before-claude-hub-')) &&
+        [...asked.values()].every((m) => m !== undefined && (m & 0o777) === 0o600), modes.join(' '))
+      if (process.platform !== 'win32') {
+        for (const want of [0o600, 0o640]) {
+          fs.chmodSync(file, want)
+          const a = hooks.install({ file, port: 7311, secret })
+          const m1 = fs.statSync(file).mode & 0o777
+          const b1 = fs.statSync(a.backup).mode & 0o777
+          const u = hooks.uninstall({ file })
+          const m2 = fs.statSync(file).mode & 0o777
+          check('on this system a ' + want.toString(8) + ' settings file stays ' + want.toString(8) + ' after install and uninstall, and its copy is no wider',
+            a.changed && u.changed && m1 === want && m2 === want && b1 === want, [m1, b1, m2].map((x) => x.toString(8)).join(' '))
+        }
+      }
+    }
     fs.writeFileSync(file, '{ "model": "opus", }')
     r = hooks.install({ file, port: 7311, secret })
     check('a settings file that isn\'t valid JSON is left alone, and says why', !!r.error && /not valid JSON/.test(r.error) &&
@@ -1795,6 +1866,8 @@ async function main() {
     'desk-panel-core.mjs',
     'desk-fix-core.mjs',
     'motion-core.mjs',
+    'sign-in-copy-core.mjs',
+    'qol-core.mjs',
   ]) {
     const r = require('child_process').spawnSync(process.execPath, ['--experimental-strip-types', '--no-warnings', '--import', require('url').pathToFileURL(path.join(__dirname, 'core-loader.mjs')).href, path.join(__dirname, coreTest)], {
       encoding: 'utf8', timeout: 60000,
@@ -2084,7 +2157,7 @@ async function main() {
     fs.rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
   }
 
-  for (const file of ['pipe-unit.js', 'pipe-path.js', 'pipe-pebble.js', 'stage2-vectors.test.js', 'pipe-issue-svc.js', 'pipe-issue-pebble.js', 'pipe-svc.js', 'pipe-svc-fix2.js', 'awaydesk-name.js', 'device-markers.js', 'tap-to-search.js']) {
+  for (const file of ['pipe-unit.js', 'pipe-path.js', 'pipe-apps.js', 'pipe-apps-path.js', 'pipe-apps-domain.js', 'sign-in-copy.js', 'pipe-pebble.js', 'stage2-vectors.test.js', 'pipe-issue-svc.js', 'pipe-issue-pebble.js', 'pipe-svc.js', 'pipe-svc-fix2.js', 'awaydesk-name.js', 'device-markers.js', 'tap-to-search.js', 'mac.js', 'mac-files.js']) {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-hub-pipe-home-'))
     const env = Object.assign({}, process.env, { HOME: home, USERPROFILE: home, CLAUDE_HUB_HOME: path.join(home, '.claude-hub') })
     for (const k of ['CLAUDE_SECURESTORAGE_CONFIG_DIR', 'CLAUDESWITCHER_SECURESTORAGE_CONFIG_DIR', 'CLAUDE_CONFIG_DIR']) delete env[k]

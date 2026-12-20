@@ -9,6 +9,7 @@ const readAsync = promisify(fs.read)
 const realAsync = promisify(fs.realpath.native)
 
 const WIN = process.platform === 'win32'
+const FOLD = WIN || process.platform === 'darwin'
 const WHOLE_BYTES = 2 * 1024 * 1024
 const DEFAULT_LINES = 2000
 const MAX_RANGE_BYTES = 2 * 1024 * 1024
@@ -54,7 +55,7 @@ const refuse = () => new FileError(NOT_ALLOWED, 403)
 
 function key(p) {
   let k = path.resolve(p)
-  if (WIN) k = k.toLowerCase()
+  if (FOLD) k = k.toLowerCase()
   if (k.length > path.parse(k).root.length) k = k.replace(/[\\/]+$/, '')
   return k
 }
@@ -105,7 +106,7 @@ function realish(p) {
 }
 
 function deniedName(name) {
-  const n = WIN ? name.toLowerCase() : name
+  const n = FOLD ? name.toLowerCase() : name
   if (n === '.env') return true
   if (n.startsWith('.env.')) return n !== '.env.example' && n !== '.env.sample'
   if (['.credentials.json', '.npmrc', '.pypirc', '.netrc', '_netrc', '.git-credentials', '.claude.json', '.pgpass', '.htpasswd',
@@ -120,9 +121,11 @@ function deniedName(name) {
   return false
 }
 
+const EDITOR_SETTINGS = ['Code', 'Code - Insiders', 'Cursor', 'Windsurf', 'VSCodium']
+
 function vscodeSwitcherRoot(home, appData) {
-  const dirs = WIN ? [path.join(appData, 'Code', 'User'), path.join(appData, 'Code - Insiders', 'User')]
-    : process.platform === 'darwin' ? [path.join(home, 'Library', 'Application Support', 'Code', 'User')]
+  const dirs = WIN ? EDITOR_SETTINGS.map((e) => path.join(appData, e, 'User'))
+    : process.platform === 'darwin' ? EDITOR_SETTINGS.map((e) => path.join(home, 'Library', 'Application Support', e, 'User'))
       : [path.join(home, '.config', 'Code', 'User')]
   const out = []
   for (const d of dirs) {
@@ -219,19 +222,34 @@ class Files {
       'AppData/Local/Google/Chrome', 'AppData/Local/Microsoft/Edge', 'AppData/Local/BraveSoftware', 'AppData/Local/Chromium',
       'AppData/Local/Vivaldi', 'AppData/Roaming/Mozilla', 'AppData/Roaming/Opera Software', 'AppData/Local/Microsoft/Credentials',
       'AppData/Roaming/Microsoft/Credentials', 'AppData/Roaming/Microsoft/Protect', '.mozilla', '.config/google-chrome', '.config/chromium',
-      'Library/Application Support/Google/Chrome', 'Library/Keychains'].map((d) => under(d)).concat(this.switcherDirs, this.hubDirs)
+      'Library/Application Support/Google/Chrome', 'Library/Keychains', 'Library/Application Support/Microsoft Edge',
+      'Library/Application Support/BraveSoftware', 'Library/Application Support/Chromium', 'Library/Application Support/Vivaldi',
+      'Library/Application Support/Firefox', 'Library/Application Support/com.operasoftware.Opera', 'Library/Safari', 'Library/Cookies',
+      'Library/Application Support/Awaydesk', 'Library/Application Support/gcloud', 'Library/Application Support/GitHub CLI',
+      'Library/Application Support/Google', 'Library/Application Support/Arc', 'Library/Application Support/Microsoft Edge Beta',
+      'Library/Application Support/Microsoft Edge Dev', 'Library/Application Support/Microsoft Edge Canary',
+      'Library/Application Support/com.operasoftware.OperaGX'].map((d) => under(d)).concat(this.switcherDirs, this.hubDirs)
     this.gitTimeoutMs = o.gitTimeoutMs || GIT_TIMEOUT_MS
     const trees = []
     const sys = []
+    const open = []
+    this.appSupport = null
     if (WIN) {
       for (const v of [env.SystemRoot || 'C:\\Windows', env.ProgramFiles || 'C:\\Program Files', env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)',
         env.ProgramW6432, env.ProgramData || 'C:\\ProgramData', path.join(this.home, 'AppData')]) if (v) trees.push(key(v))
       if (!o.home) for (const v of [env.APPDATA, env.LOCALAPPDATA]) if (v) trees.push(key(v))
     } else {
+      if (process.platform === 'darwin') {
+        trees.push(key(path.join(this.home, 'Library')))
+        open.push(under('Library', 'CloudStorage'), under('Library', 'Mobile Documents'))
+        this.appSupport = under('Library', 'Application Support')
+      }
       for (const v of ['/bin', '/boot', '/dev', '/etc', '/lib', '/proc', '/sbin', '/sys', '/usr', '/var', '/System', '/Library', '/Applications']) sys.push(key(v))
     }
     this.sysTrees = uniq(trees)
+    this.sysOpen = open
     this.sysDirs = sys
+    this.browserDirs = new Map()
     this.touchCache = new Map()
     this.touchBusy = new Map()
     this.secretDirs = new Map()
@@ -239,19 +257,36 @@ class Files {
   }
 
   secretDir(dir) {
-    const k = key(dir)
+    const k = path.resolve(dir)
     const now = Date.now()
     const c = this.secretDirs.get(k)
     if (c && now - c.at < SECRET_DIR_TTL_MS) return c.yes
     let yes = false
     try {
-      for (const n of fs.readdirSync(k)) {
+      for (const n of fs.readdirSync(path.resolve(dir))) {
         const l = n.toLowerCase()
         if (l === 'masterkey' || l.endsWith('.enc')) { yes = true; break }
       }
     } catch {  }
     if (this.secretDirs.size > 5000) this.secretDirs.clear()
     this.secretDirs.set(k, { at: now, yes })
+    return yes
+  }
+
+  inSysTree(k) {
+    if (!this.sysTrees.some((t) => inside(k, t))) return false
+    return !this.sysOpen.some((o) => k !== o && inside(k, o))
+  }
+
+  browserDir(dir) {
+    const k = path.resolve(dir)
+    const now = Date.now()
+    const c = this.browserDirs.get(k)
+    if (c && now - c.at < SECRET_DIR_TTL_MS) return c.yes
+    let yes = false
+    try { yes = fs.statSync(path.join(path.resolve(dir), 'Local State')).isFile() } catch {  }
+    if (this.browserDirs.size > 5000) this.browserDirs.clear()
+    this.browserDirs.set(k, { at: now, yes })
     return yes
   }
 
@@ -271,8 +306,13 @@ class Files {
     const segs = k.split(path.sep)
     if (segs.some((s) => s === '.git')) return true
     if (segs.some((s) => s === 'user data') && inside(k, key(path.join(this.home, 'AppData')))) return true
+    if (this.appSupport && k !== this.appSupport && inside(k, this.appSupport)) {
+      const rest = k.slice(this.appSupport.length + 1).split(path.sep)
+      if (rest.some((s) => s.toLowerCase() === 'user data')) return true
+      for (let d = path.resolve(p), i = rest.length; i > 0; d = path.dirname(d), i--) if (this.browserDir(d)) return true
+    }
     if (deniedName(path.basename(p))) return true
-    for (let d = path.dirname(k); ; d = path.dirname(d)) {
+    for (let d = path.dirname(path.resolve(p)); ; d = path.dirname(d)) {
       if (this.secretDir(d)) return true
       if (path.dirname(d) === d) break
     }
@@ -284,10 +324,10 @@ class Files {
     if (k === key(path.parse(k).root)) return true
     if (inside(this.homeKey, k)) return true
     if (this.sysDirs.includes(k)) return true
-    if (this.sysTrees.some((t) => inside(k, t))) return true
+    if (this.inSysTree(k) || this.sysOpen.includes(k)) return true
     if (WIN && /^[a-z]:\\(windows|program files[^\\]*|programdata)(\\|$)/.test(k)) return true
     if (this.claudeDirs.includes(k)) return true
-    if (this.secretDir(k)) return true
+    if (this.secretDir(r)) return true
     return this.denied(r)
   }
 
@@ -329,9 +369,9 @@ class Files {
     if (!f) return false
     p = f
     const k = key(p)
-    if (this.sysDirs.includes(k) || this.sysTrees.some((t) => inside(k, t))) return false
+    if (this.sysDirs.includes(k) || this.inSysTree(k) || this.sysOpen.includes(k)) return false
     if (WIN && /^[a-z]:\\(windows|program files[^\\]*|programdata)(\\|$)/.test(k)) return false
-    if (this.claudeDirs.includes(k) || this.secretDir(k)) return false
+    if (this.claudeDirs.includes(k) || this.secretDir(p)) return false
     return !this.denied(p)
   }
 
@@ -463,6 +503,7 @@ class Files {
     const o = opts || {}
     const roots = this.roots(chatId)
     if (!roots) throw new FileError('That chat isn’t known.', 404)
+    if (!WIN && typeof p === 'string' && /^~\/./.test(p)) p = path.join(this.home, p.slice(2))
     const asked = shapeOk(p)
     if (!asked) throw refuse()
     if (this.denied(asked)) throw refuse()
@@ -763,7 +804,7 @@ class Files {
 
 function onlyFiles(d, names) {
   const ok = new Set()
-  const k = (s) => (WIN ? s.toLowerCase() : s)
+  const k = (s) => (FOLD ? s.toLowerCase() : s)
   for (const a of names) for (const b of names) ok.add(k('diff --git a/' + a + ' b/' + b))
   for (const l of d.split('\n')) {
     if (l.startsWith('diff --git ') && !ok.has(k(l.replace(/\r$/, '')))) return false

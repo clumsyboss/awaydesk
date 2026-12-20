@@ -7,6 +7,8 @@ const { StringDecoder } = require('string_decoder')
 const { POWERSHELL, CMD, writeAtomic } = require('./pc')
 
 const WIN = process.platform === 'win32'
+const MAC = process.platform === 'darwin'
+const procs = require('./procs')
 const NAME = /^[\w:.\-]{1,64}$/
 const MAX_RUNNING = 3
 const KEEP_OUTPUT = 2 * 1024 * 1024
@@ -60,6 +62,12 @@ function cleanEnv(env) {
   return out
 }
 
+function macPath(p, nodeDir) {
+  const parts = String(p || '').split(':').filter(Boolean)
+  for (const d of [nodeDir || path.dirname(process.execPath), '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin']) if (!parts.includes(d)) parts.push(d)
+  return parts.join(':')
+}
+
 function findNpmCli() {
   const dir = path.dirname(process.execPath)
   const tries = [path.join(dir, 'node_modules', 'npm', 'bin', 'npm-cli.js'), path.join(dir, '..', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js')]
@@ -73,6 +81,7 @@ function findNpmCmd() {
 
 function processStart(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return Promise.resolve(null)
+  if (MAC) return procs.processInfo(pid).then((p) => (p ? p.start : null), () => null)
   if (!WIN) {
     try {
       const stat = fs.readFileSync('/proc/' + pid + '/stat', 'utf8')
@@ -124,6 +133,7 @@ function killTree(pid, o) {
   const opts = o || {}
   return new Promise((resolve) => {
     if (!Number.isInteger(pid) || pid <= 0) { resolve(opts.list ? { root: false, left: [] } : { root: false, killed: 0 }); return }
+    if (MAC) { procs.killTree(pid, opts).then(resolve, () => resolve(opts.list ? { root: false, left: [] } : { root: false, killed: 0, failed: true })); return }
     if (!WIN) {
       if (opts.list) { resolve({ root: false, left: [] }); return }
       try { process.kill(-pid, 'SIGKILL') } catch { try { process.kill(pid, 'SIGKILL') } catch {  } }
@@ -207,6 +217,7 @@ class Actions extends EventEmitter {
     if (running.length >= MAX_RUNNING) throw new ActionError('Three scripts are running on the PC already. Stop one first.')
 
     const env = cleanEnv(this.env)
+    if (MAC) env.PATH = macPath(env.PATH)
     const stdio = ['ignore', 'pipe', 'pipe']
     let child
     if (this.npmCli) {
@@ -381,7 +392,7 @@ class Actions extends EventEmitter {
       const now = await this.processStart(s.pid)
       let start = null
       if (now && s.start && now === s.start) start = now
-      else if (now && !s.start && s.since && WIN) { const ms = fileTimeMs(now); if (ms >= s.since - 2000 && ms <= s.since + 5000) start = now }
+      else if (now && !s.start && s.since && (WIN || MAC)) { const ms = WIN ? fileTimeMs(now) : Number(now); if (ms >= s.since - 2000 && ms <= s.since + 5000) start = now }
       if (start) { await this.killTree(s.pid, { start, strict: true }); n++ }
       this.stale = this.stale.filter((x) => x !== s)
     }
@@ -411,5 +422,5 @@ function shown(r) {
   return s
 }
 
-module.exports = { Actions, ActionError, looksLong, readScripts, readAllScripts, cleanEnv, okName, processStart, killTree, findNpmCli, findNpmCmd, fileTimeMs,
+module.exports = { Actions, ActionError, looksLong, readScripts, readAllScripts, cleanEnv, macPath, okName, processStart, killTree, findNpmCli, findNpmCmd, fileTimeMs,
   MAX_RUNNING, KEEP_OUTPUT, RATE, BATCH_MAX, HUB_FOLDER, shown }

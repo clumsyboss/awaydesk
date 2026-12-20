@@ -14,6 +14,9 @@ const START_BURST = 60
 const CONTROL_RATE = 50
 const CONTROL_BURST = 200
 const NOTICE_EVERY_MS = 10 * 1000
+const APPS_WAIT_MS = 5000
+const RESEND_MS = 6000
+const MAX_APP_ID = 2147483647
 const plain = (v, n) => String(v == null ? '' : v).replace(/[^a-z-]/g, '').slice(0, n)
 const sayNow = (n) => n % 1000 === 1
 
@@ -61,10 +64,10 @@ function wrapDuplex(sock, first) {
 function innerTls(o) {
   const empty = tls.createSecureContext({ minVersion: 'TLSv1.2' })
   const handshakeMs = o.handshakeMs || 5000
+  const accepts = o.accepts || ((name) => { const want = o.hostname(); return !!want && name === want })
   const SNICallback = (name, cb) => {
-    const want = o.hostname()
     const ctx = o.context()
-    if (want && ctx && typeof name === 'string' && name.toLowerCase() === want) cb(null, ctx)
+    if (ctx && typeof name === 'string' && name && accepts(name.toLowerCase())) cb(null, ctx)
     else cb(new Error('unknown server name'))
   }
   return function handOff(sock, rest, peer) {
@@ -111,7 +114,10 @@ class PipeClient extends EventEmitter {
     this.mono = this.t.mono || (() => performance.now())
     this.starts = { tokens: START_BURST, at: this.mono() }
     this.control = { tokens: CONTROL_BURST, at: this.mono() }
-    this.noticeAt = { label: -Infinity, other: -Infinity }
+    this.noticeAt = { label: -Infinity, apps: -Infinity, other: -Infinity }
+    this.appHashes = Array.isArray(o.appHashes) ? o.appHashes.slice() : []
+    this.appsId = 0
+    this.appsWaits = new Set()
     this.retryTimer = null
     this.retryAt = null
     this.wanted = false
@@ -178,8 +184,11 @@ class PipeClient extends EventEmitter {
           pool: clampInt(m.pool, 1, 32, 4), maxStreams: clampInt(m.maxStreams, 1, 10000, 64), pingEvery: clampInt(m.pingEvery, 5, 300, 25),
           labelHash: s.labelHash,
           passExp: Number.isInteger(s.passExp) ? s.passExp : null,
+          apps: clampInt(m.apps, 0, 32, 0),
+          appsDomain: typeof m.appsDomain === 'string' && m.appsDomain.length <= 253 ? m.appsDomain.toLowerCase() : null,
         }
         this.emit('ready', this.session)
+        if (this.session && !this.session.appsSent) this.resendApps()
         this.set('online', { host: this.session.host })
         this.log('pipe: signed in to the relay (session ' + this.session.id.replace(/[^0-9a-f]/g, '').slice(0, 6) + ')')
         s.ping = this.t.setInterval(() => {
@@ -189,8 +198,11 @@ class PipeClient extends EventEmitter {
         this.refill()
       } else if (m.t === 'need' && s.readyAt) {
         this.need(clampInt(m.n, 1, 64, 1))
+      } else if (m.t === 'apps-ok' && s.readyAt) {
+        if (Number.isInteger(m.id) && m.id >= 1 && m.id <= MAX_APP_ID) this.appsConfirmed(m.id)
       } else if (m.t === 'notice') {
         const code = plain(m.code, 40)
+        if (code === 'limit-apps' && s.readyAt) this.endAppsWaits(false)
         if (this.takeNotice(code)) this.emit('notice', code)
         else {
           this.noticesDropped = (this.noticesDropped || 0) + 1
@@ -245,13 +257,69 @@ class PipeClient extends EventEmitter {
       ws.once('close', () => this.t.clearTimeout(kill))
     }
     this.dropIdle()
+    this.endAppsWaits(false)
     if (!ws && this.state !== 'denied') this.set('off')
+  }
+
+  appsLimit() { return this.session ? this.session.apps : null }
+
+  setApps(hashes, opts) {
+    this.appHashes = Array.isArray(hashes) ? hashes.slice() : []
+    if (opts && opts.send === false) return Promise.resolve(false)
+    const id = this.sendApps()
+    if (!id) return Promise.resolve(false)
+    return new Promise((resolve) => {
+      const w = { id, resolve }
+      w.timer = this.t.setTimeout(() => { this.appsWaits.delete(w); resolve(false) }, this.o.appsWaitMs || APPS_WAIT_MS)
+      if (w.timer && w.timer.unref) w.timer.unref()
+      this.appsWaits.add(w)
+    })
+  }
+
+  sendApps() {
+    if (!(this.session && this.ws && this.ws.readyState === 1)) return 0
+    if (!this.session.apps || this.appHashes.length > this.session.apps) return 0
+    this.appsId = this.appsId >= MAX_APP_ID ? 1 : this.appsId + 1
+    try { this.ws.send(JSON.stringify({ t: 'apps', id: this.appsId, hashes: this.appHashes })) } catch { return 0 }
+    this.session.appsSent = true
+    this.session.sentId = this.appsId
+    return this.appsId
+  }
+
+  resendApps() {
+    const s = this.session
+    if (!s) return
+    s.appsSent = true
+    if (!this.appHashes.length) { this.endAppsWaits(true); return }
+    const over = this.appHashes.length > s.apps
+    if (over) this.emit('apps-over', s.apps)
+    else this.sendApps()
+    if (!s.apps || s.resendArmed) return
+    s.resendArmed = true
+    const armed = s.sentId || 0
+    const timer = this.t.setTimeout(() => {
+      if (s !== this.session || !this.appHashes.length || this.appHashes.length > s.apps || (s.sentId && s.okId === s.sentId)) return
+      if (!over && (s.sentId || 0) !== armed) return
+      this.sendApps()
+    }, RESEND_MS)
+    if (timer && timer.unref) timer.unref()
+  }
+
+  appsConfirmed(id) {
+    if (this.session && (!this.session.okId || id >= this.session.okId)) this.session.okId = id
+    for (const w of [...this.appsWaits]) if (w.id <= id) { this.appsWaits.delete(w); this.t.clearTimeout(w.timer); w.resolve(true) }
+  }
+
+  endAppsWaits(ok) {
+    for (const w of this.appsWaits) { this.t.clearTimeout(w.timer); w.resolve(ok) }
+    this.appsWaits.clear()
   }
 
   setLabel(hash) {
     this.labelHash = hash
     if (!(this.session && this.ws && this.ws.readyState === 1)) return false
     try { this.ws.send(JSON.stringify({ t: 'label', labelHash: hash })) } catch { return false }
+    this.resendApps()
     return true
   }
 
@@ -410,9 +478,9 @@ class PipeClient extends EventEmitter {
   }
 
   takeNotice(code) {
-    const slot = code === 'limit-label' ? 'label' : 'other'
+    const slot = code === 'limit-label' ? 'label' : code === 'limit-apps' ? 'apps' : 'other'
     const now = this.mono()
-    if (now - this.noticeAt[slot] < NOTICE_EVERY_MS - (slot === 'label' ? 1000 : 0)) return false
+    if (now - this.noticeAt[slot] < NOTICE_EVERY_MS - (slot === 'other' ? 0 : 1000)) return false
     this.noticeAt[slot] = now
     return true
   }
@@ -431,4 +499,4 @@ function clampInt(v, lo, hi, dflt) {
   return Number.isInteger(n) && n >= lo && n <= hi ? n : dflt
 }
 
-module.exports = { PipeClient, decodeStart, parseRelay, wrapDuplex, innerTls, START_LEN, DELAYS_S, MAX_STREAMS, START_RATE, START_BURST, CONTROL_RATE, CONTROL_BURST, NOTICE_EVERY_MS }
+module.exports = { PipeClient, decodeStart, parseRelay, wrapDuplex, innerTls, START_LEN, DELAYS_S, MAX_STREAMS, START_RATE, START_BURST, CONTROL_RATE, CONTROL_BURST, NOTICE_EVERY_MS, APPS_WAIT_MS, RESEND_MS }

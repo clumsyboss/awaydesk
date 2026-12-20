@@ -181,6 +181,12 @@ async function main() {
       await b.go(LOCAL_URL)
       const t = await b.waitText(/Pairing code/)
       if (!dark) check('on this PC the pairing page keeps the 6-digit code and its wording', !!(await b.ev('!!document.querySelector("#code")')) && /type the code here/.test(t) && /npm run pair/.test(t), t)
+      if (!dark) {
+        await b.ev('(() => { const i = document.querySelector("#code"); i.focus(); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(i, "123456"); i.dispatchEvent(new Event("input", { bubbles: true })) })()')
+        const why = await b.waitText(/That code (has ended|isn.t right|had too many)/)
+        const picked = await until(async () => await b.ev('(() => { const i = document.querySelector("#code"); return document.activeElement === i && i.selectionStart === 0 && i.selectionEnd === i.value.length && i.value.length > 0 })()'), 3000, 'code selected')
+        check('the 6th digit signs in by itself; a refused code says why and is selected, ready to be typed over', !!why && !!picked, why)
+      }
       await b.shot('pair-local-code-' + (dark ? 'dark' : 'light'))
     }
 
@@ -222,7 +228,7 @@ async function main() {
       const line = (await b.text()).match(/The code works once\. (\d+:\d\d) left/)
       const shown = await b.ev('document.querySelector("[data-testid=pair-link]").innerText')
       if (!dark) {
-        check('"Add a device" over the pipe shows a QR code, the line, the link and Copy link instead of 6 digits', /Copy link/.test(text) && !/Sign in a new device/.test(text) && !!(await b.ev('!!document.querySelector(\'svg[role="img"]\')')) &&
+        check('"Add a device" over the pipe shows a QR code, the line, the link and Copy link instead of 6 digits', /Copy link/.test(text) && !/type this code/.test(text) && !!(await b.ev('!!document.querySelector(\'svg[role="img"]\')')) &&
           /^https:\/\/hubpipe\.test\/#p=[A-Za-z0-9_-]{22}$/.test(shown), shown)
         check('the countdown starts at about ten minutes', line && /^(10:00|9:[3-5]\d)$/.test(line[1]), line && line[1])
       }
@@ -289,7 +295,11 @@ async function main() {
       await b.click('button', 'Add a device')
       await b.waitText(/Make a sign-in code\?/)
       await b.click('button', 'Make a code')
-      const t = await b.waitText(/Sign in a new device/)
+      const t = await b.waitText(/type this code/)
+      if (!dark) {
+        check('the code card counts down and has Copy code; the list is called Your devices, each with its kind\'s icon and the day it was added', /\d{1,2}:\d\d left/.test(t) && /Copy code/.test(t) && /your devices/i.test(t) && /Added /.test(t) &&
+          await b.ev('[...document.querySelectorAll("[data-kind]")].every((e) => ["phone", "tablet", "computer"].includes(e.dataset.kind)) && document.querySelectorAll("[data-kind]").length > 0'), t)
+      }
       if (!dark) check('at the PC, "Add a device" is still the 6-digit code, and a QR code is offered since the internet connection is set up', /\d{3} \d{3}/.test(t) && /Show a QR code instead/.test(t) && /away from Tailscale/.test(t) && !(await b.ev('!!document.querySelector(\'svg[role="img"]\')')), t)
       await b.shot('add-device-pc-code-' + (dark ? 'dark' : 'light'))
       await b.click('button', 'Show a QR code instead')

@@ -122,6 +122,90 @@ console.log('core: the account card\'s words')
   check('bars are amber from 90% and red once used up', limitTone({ percent: 89 }) === 'ok' && limitTone({ percent: 90 }) === 'near' && limitTone({ percent: 99 }) === 'near' && limitTone({ percent: 100 }) === 'out' && limitTone(null) === 'ok')
 }
 
+console.log('core: no waiting line without a real reset time, and never "Invalid Date"')
+{
+  const W = await core('waiting')
+  const F = await core('format')
+  const Dv = await core('devices')
+  const Pc = await core('pc')
+  const Pa = await core('phone-access')
+  const Sc = await core('schedules')
+  const D2 = new Date(2026, 10, 20, 12, 0, 0).getTime()
+  const good = { account: 'Work', waitsFor: '5-hour limit', resetAt: D2 + 3600e3, continueAt: D2 + 3660e3, to: null }
+  const isW = typeof W.isWaitingFor === 'function' ? W.isWaitingFor : () => 'missing'
+  check('a count, nothing, or a record with no real reset time is not waiting; a real one is', isW(1) === false && isW(0) === false && isW(undefined) === false && isW(null) === false &&
+    isW({ account: null }) === false && isW({ ...good, resetAt: NaN }) === false && isW({ ...good, resetAt: '4pm' }) === false && isW({ ...good, resetAt: 1e20 }) === false && isW(good) === true)
+  const lines = [W.waitingLine(1, D2), W.waitingLine({ account: null }, D2), W.waitingLine({ ...good, resetAt: undefined }, D2), W.waitingLine({ ...good, resetAt: NaN }, D2)]
+  check('the waiting line is empty for each of them (the page then shows no line)', lines.every((l) => l === ''), JSON.stringify(lines))
+  check('... and still says whose reset and when for a real one', W.waitingLine(good, D2) === "Waiting for Work's reset · 1:00 pm")
+  const BAD = [NaN, undefined, null, Infinity, -Infinity, 1e20, '2026-11-20']
+  const said = []
+  for (const t of BAD) {
+    said.push(W.resetClock(t, D2), W.countdown(t, D2), W.continuesText({ ...good, continueAt: t }, D2), F.clockTime(t), F.timeAgo(t, D2), Dv.addedText(t, D2),
+      Pc.takenAtLabel(t, D2), Sc.whenText(t, D2), Sc.timeBox(t), String(Sc.pcTimeText(t, 'Asia/Tokyo', 'UTC')),
+      Sc.scheduleLine({ status: 'waiting', kind: 'at', at: t }, D2), Sc.scheduleLine({ status: 'sent', kind: 'at', at: t, doneAt: t }, D2),
+      String(Pa.retryLine({ service: { waiting: true, nextAskAt: t, askTimeInText: false } })),
+      ...Pa.smallPrint({ setUp: true, on: true, cert: { expiresAt: t, renewAt: t, renewalFailed: false }, watch: { checkedAt: t, ok: true, unknown: 0, caaUncheckedSince: t, caaOneService: false }, service: null, problem: null }, D2))
+  }
+  const broken = said.filter((s) => /Invalid Date|NaN|Infinity/.test(String(s)))
+  check('no time helper says "Invalid Date" (or NaN) for a time that is not one', broken.length === 0, JSON.stringify([...new Set(broken)].slice(0, 8)))
+  check('... and they still say a real time as before', W.resetClock(D2 + 3600e3, D2) === '1:00 pm' && F.timeAgo(D2 - 120e3, D2) === '2 min ago' && Sc.timeBox(new Date(2026, 10, 20, 9, 5).getTime()) === '09:05' &&
+    /^Added (\d+ \w+|\w+ \d+)$/.test(Dv.addedText(D2, D2)) && /^Taken at /.test(Pc.takenAtLabel(D2 - 2000, D2)) && /^1:00\spm today$/.test(Sc.whenText(D2 + 3600e3, D2)))
+}
+
+console.log('core: a chat the Hub ran is found again after the Hub restarts')
+{
+  const C = await core('chats')
+  const CID2 = '88888888-8888-4888-8888-888888888888'
+  const after = [{ id: 'c:' + CID2, sessionId: CID2, status: 'closed' }, { id: 'c:other', sessionId: 'other' }]
+  const listedNow = typeof C.listedNow === 'function' ? C.listedNow : () => 'missing'
+  check('a chat gone from the list is found under its Claude Code id; one still listed, or with no id, is not moved', listedNow(after, 'hub-1', CID2) === 'c:' + CID2 &&
+    listedNow(after, 'hub-1', null) === null && listedNow(after, 'hub-1', 'nobody') === null && listedNow([...after, { id: 'hub-1', claudeId: CID2 }], 'hub-1', CID2) === null &&
+    listedNow([{ id: 'hub-2', claudeId: CID2 }], 'hub-1', CID2) === 'hub-2')
+}
+
+console.log('core: no condition in the page can leave a number on screen')
+{
+  const { createRequire } = await import('node:module')
+  const web = path.join(import.meta.dirname, '..', 'web')
+  const req = createRequire(path.join(web, 'package.json'))
+  let ts = null
+  try { ts = req('typescript') } catch {  }
+  if (!ts) console.log('  skip the web app\'s packages are not installed, so typescript is not here')
+  else {
+    const cfg = ts.getParsedCommandLineOfConfigFile(path.join(web, 'tsconfig.app.json'), {}, { ...ts.sys, onUnRecoverableConfigFileDiagnostic: () => {} })
+    const program = ts.createProgram(cfg.fileNames, cfg.options)
+    const tc = program.getTypeChecker()
+    const parts = (t) => (t.isUnion() ? t.types : [t])
+    const numberish = (t) => parts(t).some((p) => p.flags & (ts.TypeFlags.NumberLike | ts.TypeFlags.BigIntLike | ts.TypeFlags.Any)) &&
+      !parts(t).some((p) => p.flags & (ts.TypeFlags.StringLike | ts.TypeFlags.Object))
+    const AND = ts.SyntaxKind.AmpersandAmpersandToken
+    const found = []
+    const own = (f) => /[\\/]web[\\/]src[\\/]/.test(path.normalize(f.fileName)) && f.fileName.endsWith('.tsx')
+    const look = (e, f) => {
+      while (ts.isParenthesizedExpression(e)) e = e.expression
+      if (ts.isBinaryExpression(e) && e.operatorToken.kind === AND) {
+        const ops = []
+        let x = e
+        while (ts.isBinaryExpression(x) && x.operatorToken.kind === AND) { ops.unshift(x.right); x = x.left }
+        ops.unshift(x)
+        for (const op of ops.slice(0, -1)) {
+          if (numberish(tc.getTypeAtLocation(op))) found.push(path.basename(f.fileName) + ':' + (f.getLineAndCharacterOfPosition(op.getStart()).line + 1) + ' ' + op.getText())
+        }
+        look(e.right, f)
+      } else if (ts.isConditionalExpression(e)) { look(e.whenTrue, f); look(e.whenFalse, f) }
+    }
+    let files = 0
+    for (const f of program.getSourceFiles()) {
+      if (!own(f)) continue
+      files++
+      const visit = (n) => { if (ts.isJsxExpression(n) && n.expression && !ts.isJsxAttribute(n.parent)) look(n.expression, f); ts.forEachChild(n, visit) }
+      visit(f)
+    }
+    check('none of the ' + files + ' screens of the page has a {number && ...}', files > 50 && found.length === 0, found.join(', '))
+  }
+}
+
 console.log('\n' + passed + ' passed, ' + failed + ' failed')
 console.log('TEST-FILE-COMPLETE ' + (passed + failed))
 process.exit(failed ? 1 : 0)

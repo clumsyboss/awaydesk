@@ -30,7 +30,7 @@ import {
 } from "@/components/ui/questionnaire"
 import { Textarea } from "@/components/ui/textarea"
 import { confirmations } from "@/core/confirmations"
-import { clockTime, settledLabel } from "@/core/format"
+import { clockTime, isTime, settledLabel } from "@/core/format"
 import { hub } from "@/core/hub"
 import type { Answers, ChatEvent, Question, QuestionOption } from "@/core/types"
 import { cn } from "@/lib/utils"
@@ -69,14 +69,18 @@ export function QuestionCard({
       if (note) notes[q.question] = note
     })
     if (!(await confirm(confirmations.answer(questions, answers)))) return
-    setSent(true)
-    hub.answerQuestions(sessionId, event.reqId, answers, notes)
+    if (
+      hub.answerQuestions(sessionId, event.reqId, answers, notes, () =>
+        setSent(false)
+      )
+    )
+      setSent(true)
   }
 
   const leave = async () => {
     if (!(await confirm(confirmations.leaveUnanswered()))) return
-    setSent(true)
-    hub.answer(sessionId, event.reqId, false)
+    if (hub.answer(sessionId, event.reqId, false, () => setSent(false)))
+      setSent(true)
   }
 
   return (
@@ -115,7 +119,7 @@ export function QuestionCard({
           </Questionnaire>
         )}
       </CardContent>
-      {event.until && !settled && (
+      {isTime(event.until) && !settled && (
         <CardFooter className="border-t py-2.5 text-xs text-muted-foreground">
           Goes back to the PC at {clockTime(event.until)} if you don't answer.
         </CardFooter>

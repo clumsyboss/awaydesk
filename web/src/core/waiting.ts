@@ -1,6 +1,11 @@
+import { isTime } from "./format"
 import type { WaitingChat, WaitingFor } from "./types"
 
+export const isWaitingFor = (w: unknown): w is WaitingFor =>
+  !!w && typeof w === "object" && isTime((w as WaitingFor).resetAt)
+
 export function resetClock(t: number, now = Date.now()) {
+  if (!isTime(t)) return ""
   const d = new Date(t)
   const time = d
     .toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })
@@ -11,6 +16,7 @@ export function resetClock(t: number, now = Date.now()) {
 }
 
 export function countdown(t: number, now = Date.now()) {
+  if (!isTime(t)) return ""
   let s = Math.ceil((t - now) / 1000)
   if (s <= 0) return "now"
   const days = Math.floor(s / 86400)
@@ -25,6 +31,7 @@ export function countdown(t: number, now = Date.now()) {
 }
 
 export function waitingLine(w: WaitingFor, now = Date.now()) {
+  if (!isWaitingFor(w)) return ""
   const when = resetClock(w.resetAt, now)
   if (w.to) return `Waiting for ${w.to} to have room · ${when}`
   return `Waiting for ${w.account ? `${w.account}'s` : "the"} reset · ${when}`
@@ -42,6 +49,7 @@ export function countdownLabel(w: WaitingFor, over: boolean) {
 }
 
 export function continuesText(w: WaitingChat, now = Date.now()) {
+  if (!isTime(w.continueAt)) return ""
   return (
     `Continues at ${resetClock(w.continueAt, now)}` +
     (w.to ? ` on ${w.to}` : w.account ? ` on ${w.account}` : "")

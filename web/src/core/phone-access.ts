@@ -1,3 +1,4 @@
+import { isTime as isClockTime } from "./format"
 import type { Via } from "./pairing"
 
 export type PipeStateName = "off" | "connecting" | "on" | "problem"
@@ -10,12 +11,14 @@ export type PipeState = {
   host: string | null
   phoneAddress: string | null
   cert: { expiresAt: number; renewAt: number; renewalFailed: boolean } | null
-  watch: { checkedAt: number; ok: boolean; unknown: number; caaUncheckedSince: number | null; caaOneService: boolean } | null
+  watch: { checkedAt: number; ok: boolean; unknown: number; caaUncheckedSince: number | null; caaOneService: boolean; caaWrong?: boolean } | null
   warning: string | null
   addressNotChanged: string | null
   canTurnOn: boolean
   service: PipeService | null
   notice: string | null
+  limitNotice: boolean
+  pagesSeparate: boolean
 }
 
 export type ServiceKind = "plain" | "waiting" | "refused" | "renewal" | "mismatch" | "cert-refused"
@@ -55,6 +58,7 @@ export function parsePipe(m: any): PipeState | null {
           unknown: isTime(m.watch.unknown) ? m.watch.unknown : 0,
           caaUncheckedSince: isTime(m.watch.caaUncheckedSince) ? m.watch.caaUncheckedSince : null,
           caaOneService: m.watch.caaOneService === true,
+          caaWrong: m.watch.caaWrong === true,
         }
       : null
   const sv = m.service && typeof m.service === "object" ? m.service : null
@@ -86,6 +90,8 @@ export function parsePipe(m: any): PipeState | null {
     canTurnOn: m.canTurnOn === true,
     service,
     notice: service ? sentence(m.notice) : null,
+    limitNotice: service ? m.limitNotice === true : false,
+    pagesSeparate: m.pagesSeparate === true,
   }
 }
 
@@ -233,7 +239,9 @@ export const connectNote = (p: PipeState | null) =>
   p?.service && !p.setUp ? phoneAccessWords.serviceConnectNeedsSetup : phoneAccessWords.connectNeedsOn
 
 const dateText = (t: number) =>
-  new Date(t).toLocaleDateString([], {
+  !isClockTime(t)
+    ? ""
+    : new Date(t).toLocaleDateString([], {
     day: "numeric",
     month: "long",
     year: "numeric",
@@ -247,12 +255,18 @@ const ago = (t: number, now: number) => {
   return Math.round(s / 86400) + " days ago"
 }
 
-function serviceLines(p: PipeState): string[] {
+export function retryLine(p: PipeState): string | null {
+  const sv = p.service
+  if (!sv || !sv.waiting || !isClockTime(sv.nextAskAt) || sv.askTimeInText) return null
+  return "This PC asks the service again on " + dateTimeText(sv.nextAskAt) + "."
+}
+
+function serviceLines(p: PipeState, withRetry: boolean): string[] {
   const sv = p.service
   if (!sv) return []
   const lines: string[] = []
-  if (sv.waiting && sv.nextAskAt !== null && !sv.askTimeInText)
-    lines.push("This PC asks the service again on " + dateTimeText(sv.nextAskAt) + ".")
+  const retry = withRetry ? retryLine(p) : null
+  if (retry) lines.push(retry)
   const t = sv.lastError?.text
   if (t && t !== p.problem) lines.push("The service’s last answer: " + t)
   return lines
@@ -261,14 +275,15 @@ function serviceLines(p: PipeState): string[] {
 const dateTimeText = (t: number) =>
   new Date(t).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })
 
-export function smallPrint(p: PipeState, now = Date.now()): string[] {
-  const lines: string[] = serviceLines(p)
-  if (p.cert) lines.push("The certificate ends on " + dateText(p.cert.expiresAt) + ".")
-  if (p.watch && p.watch.ok)
+export function smallPrint(p: PipeState, now = Date.now(), withRetry = true): string[] {
+  const lines: string[] = serviceLines(p, withRetry)
+  if (p.cert && isClockTime(p.cert.expiresAt)) lines.push("The certificate ends on " + dateText(p.cert.expiresAt) + ".")
+  if (p.pagesSeparate) lines.push("Shared pages open under a separate domain.")
+  if (p.watch && p.watch.ok && isClockTime(p.watch.checkedAt))
     lines.push("The public certificate logs were last checked " + ago(p.watch.checkedAt, now) + ".")
   else if (p.setUp && p.on && !p.watch)
     lines.push("The public certificate logs have not been checked yet.")
-  if (p.watch && p.watch.caaUncheckedSince !== null)
+  if (p.watch && isClockTime(p.watch.caaUncheckedSince))
     lines.push("The certificate lock could not be checked since " + dateText(p.watch.caaUncheckedSince) + ".")
   else if (p.watch && p.watch.caaOneService)
     lines.push("The certificate lock was checked through one DNS service only; the other could not be reached.")
@@ -293,6 +308,47 @@ export function warnings(p: PipeState, now = Date.now()): { title: string; text:
   if (p.watch && !p.watch.ok)
     out.push({ title: "The public certificate logs could not be checked", text: phoneAccessWords.watchFailed })
   return out
+}
+
+export type Verdict = { tone: "good" | "warn" | "bad"; title: string; text: string | null }
+
+export const verdictWords = {
+  safe: "Remote access is safe to use",
+  safeRetrying:
+    "The PC is sorting something out by itself. Technical details has more.",
+  turnOff: "Turn Remote access off now",
+  keepOff: "Keep Remote access off for now",
+  keepOffText:
+    "A certificate was made for your address that this PC did not ask for. Someone with control of the domain may be trying to pose as your PC. Tell whoever set it up before you turn it on again.",
+  caa: "The domain’s certificate lock changed",
+  caaText:
+    "Run npm run pipe:setup on the PC to put it right. If you did not change it, check your DNS account.",
+  addressTitle: "The address was not changed",
+  look: "Remote access needs a look",
+  lookText:
+    "Something didn’t match what this PC expects. Technical details has more.",
+  details: "Technical details",
+}
+
+const isCaa = (p: PipeState) => !!p.watch?.caaWrong && !(p.watch.unknown > 0)
+
+export function verdict(p: PipeState, now = Date.now()): Verdict | null {
+  if (p.warning && (isMismatch(p) || isCertRefused(p)))
+    return { tone: "warn", title: verdictWords.look, text: verdictWords.lookText }
+  if (p.warning && isCaa(p))
+    return { tone: "warn", title: verdictWords.caa, text: verdictWords.caaText }
+  if (p.warning && p.on)
+    return { tone: "bad", title: verdictWords.turnOff, text: phoneAccessWords.warningHelp }
+  if (p.warning)
+    return { tone: "bad", title: verdictWords.keepOff, text: verdictWords.keepOffText }
+  if (p.setUp && p.addressNotChanged)
+    return { tone: "warn", title: verdictWords.addressTitle, text: p.addressNotChanged }
+  if (!p.setUp || p.state !== "on") return null
+  return {
+    tone: "good",
+    title: verdictWords.safe,
+    text: warnings(p, now).length > 0 ? verdictWords.safeRetrying : null,
+  }
 }
 
 export const whatItIs = {

@@ -406,10 +406,16 @@ export const confirmations = {
     confirm: "Update",
   }),
 
-  shareApp: (name: string, port: number, program?: string): Confirmation => ({
+  shareApp: (
+    name: string,
+    port: number,
+    program?: string,
+    pipe = false
+  ): Confirmation => ({
     title: `Share ${name} with your device?`,
-    description:
-      "Only your devices on Tailscale can reach it; it stops after 2 hours unused.",
+    description: pipe
+      ? "Only devices you have signed in can open it, through Remote access. It stops after 2 hours unused."
+      : "Only your devices on Tailscale can reach it; it stops after 2 hours unused.",
     details: [
       { label: "Page on the PC", value: `Port ${port}${program ? " · " + program : ""}` },
     ],
@@ -464,7 +470,7 @@ export const confirmations = {
       : {
           title: "Turn Remote access off?",
           description:
-            "Devices can't reach this PC over the internet any more. Tailscale and the PC itself are not affected." +
+            "Devices can't reach this PC over the internet any more. Tailscale and the PC itself are not affected. Pages shared through Remote access stop too." +
             (overPipe
               ? " You are using Remote access on this device, so this device loses its connection as soon as you confirm. To get back in, turn Remote access on again at the PC or over Tailscale."
               : ""),
@@ -475,7 +481,7 @@ export const confirmations = {
   resetPhoneAddress: (overPipe = false): Confirmation => ({
     title: "Reset the address?",
     description:
-      "Remote access gets a new secret address, and the old one stops working at once. Every device is removed and has to be connected again with a new QR code, and a code that is still waiting stops working." +
+      "Remote access gets a new secret address, and the old one stops working at once. Every device is removed and has to be connected again with a new QR code, and a code that is still waiting stops working. Pages shared through Remote access stop too." +
       (overPipe
         ? " This device is connected through Remote access, so it loses its connection now."
         : ""),
@@ -592,6 +598,24 @@ export const pairingWords = {
   unreachable: "Couldn't reach your PC. Check the connection, then try again.",
   unreachableTailscale:
     "Couldn't reach the hub. Check this device is on Tailscale, then try again.",
+  codeWrong: "That code isn't right. Check the 6 digits and try again.",
+  codeEnded:
+    "That code has ended. Codes work once, for 10 minutes. Make a new one and type it here.",
+  codeTooMany:
+    "That code had too many wrong tries, so it stopped working. Make a new one and type it here.",
+  codeRefused:
+    "That code didn't work. Codes work once, for 10 minutes: make a new one and try again.",
+  codeSix: "The code has 6 digits.",
+  codeCardTitle: "Add a device",
+  codeCardText: (origin: string) =>
+    `On the new device, open ${origin} and type this code. It works once.`,
+  codeCardEnded: "This code has ended. Make a new one.",
+  codeCardUsed: "This code was used to add a device. Make a new one to add another.",
+  codeCardTooMany:
+    "This code had too many wrong tries, so it stopped working. Make a new one.",
+  copyCode: "Copy code",
+  codeCopied: "Code copied",
+  codeCopyFailed: "Couldn't copy the code. Type it on the new device instead.",
   scan: "Scan this with your device's camera",
   worksOnce: "The code works once.",
   left: (countdown: string) => countdown + " left",

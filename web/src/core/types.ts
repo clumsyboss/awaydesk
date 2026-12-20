@@ -195,11 +195,16 @@ export type Accounts = {
 export type Device = {
   id: string
   name: string
+  kind?: "phone" | "tablet" | "computer"
   createdAt: number
   lastSeen: number
 }
 
-export type PairCode = { code: string; expiresAt: number }
+export type PairCode = {
+  code: string
+  expiresAt: number
+  stopped?: "used" | "tooMany"
+}
 
 export type Agent = {
   id: string

@@ -8,7 +8,12 @@ const { execFileSync } = require('child_process')
 for (const k of ['CLAUDE_SECURESTORAGE_CONFIG_DIR', 'CLAUDESWITCHER_SECURESTORAGE_CONFIG_DIR', 'CLAUDE_CONFIG_DIR']) assert.ok(!process.env[k], k + ' must be unset')
 assert.ok(process.env.CLAUDE_HUB_HOME && inTemp(process.env.CLAUDE_HUB_HOME), 'CLAUDE_HUB_HOME must be a temp folder (run from test/run.js)')
 
-function relayDir() {
+function relayDir(opts) {
+  const chosen = opts && opts.apps ? process.env.HUB_TEST_APPS_RELAY_DIR : null
+  if (chosen) {
+    if (fs.existsSync(path.join(chosen, 'src', 'cli.js'))) return path.resolve(chosen)
+    throw new Error('HUB_TEST_APPS_RELAY_DIR does not hold a relay (no src/cli.js)')
+  }
   const inside = path.resolve(__dirname, '..', 'relay')
   if (fs.existsSync(path.join(inside, 'src', 'cli.js'))) return inside
   const beside = path.resolve(__dirname, '..', '..', 'hub-pipe')

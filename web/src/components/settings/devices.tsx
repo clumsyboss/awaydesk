@@ -1,5 +1,13 @@
 import * as React from "react"
-import { KeyRoundIcon, QrCodeIcon, SmartphoneIcon } from "lucide-react"
+import {
+  CheckIcon,
+  CopyIcon,
+  KeyRoundIcon,
+  LaptopIcon,
+  QrCodeIcon,
+  SmartphoneIcon,
+  TabletIcon,
+} from "lucide-react"
 
 import { useConfirm } from "@/components/confirm"
 import { useArrivals } from "@/components/use-arrivals"
@@ -23,8 +31,12 @@ import {
   ItemTitle,
 } from "@/components/ui/item"
 import { confirmations, pairingWords } from "@/core/confirmations"
-import { clockTime, timeAgo } from "@/core/format"
+import { copyText } from "@/core/clipboard"
+import { dotted, timeAgo } from "@/core/format"
+import { addedText, deviceKind } from "@/core/devices"
 import { hub } from "@/core/hub"
+import { codeCardView } from "@/core/pairing"
+import { useNow } from "@/core/use-now"
 import { useHub } from "@/core/use-hub"
 import { cn } from "@/lib/utils"
 
@@ -57,7 +69,7 @@ export function Devices() {
   }
 
   return (
-    <Section title="Devices">
+    <Section title="Your devices">
       <ItemGroup className="gap-2">
         {devices.map((d) => (
           <Item
@@ -65,15 +77,18 @@ export function Devices() {
             variant="outline"
             className={cn("bg-card", arrives(d.id) && "arrive")}
           >
-            <ItemMedia variant="icon">
-              <SmartphoneIcon />
+            <ItemMedia variant="icon" data-kind={deviceKind(d)}>
+              <KindIcon kind={deviceKind(d)} />
             </ItemMedia>
             <ItemContent>
               <ItemTitle>{d.name}</ItemTitle>
               <ItemDescription>
-                {d.id === me
-                  ? "This device"
-                  : "Last used " + timeAgo(d.lastSeen)}
+                {dotted([
+                  d.id === me
+                    ? "This device"
+                    : timeAgo(d.lastSeen) && "Last used " + timeAgo(d.lastSeen),
+                  addedText(d.createdAt),
+                ])}
               </ItemDescription>
             </ItemContent>
             <ItemActions>
@@ -105,25 +120,73 @@ export function Devices() {
   )
 }
 
+function KindIcon({ kind }: { kind: "phone" | "tablet" | "computer" }) {
+  if (kind === "tablet") return <TabletIcon />
+  if (kind === "computer") return <LaptopIcon />
+  return <SmartphoneIcon />
+}
+
 function PairCodeCard() {
+  const confirm = useConfirm()
   const pairCode = useHub((s) => s.pairCode)
+  const now = useNow(1000)
+  const [copied, setCopied] = React.useState<{
+    code: string
+    ok: boolean
+  } | null>(null)
   if (!pairCode) return null
-  const { code, expiresAt } = pairCode
+  const { code, expiresAt, stopped } = pairCode
+  const view = codeCardView(expiresAt, now, stopped)
+  const copiedNow = copied?.code === code ? copied : null
+
+  const copy = async () => setCopied({ code, ok: await copyText(code) })
+  const again = async () => {
+    if (await confirm(confirmations.pairCode())) hub.newPairCode()
+  }
 
   return (
-    <Card size="sm" className="text-center">
+    <Card size="sm" className="text-center" data-testid="pair-code-card">
       <CardHeader>
-        <CardTitle>Sign in a new device</CardTitle>
+        <CardTitle>{pairingWords.codeCardTitle}</CardTitle>
         <CardDescription>
-          On the new device, open {location.origin} and type this code. It works
-          once, until {clockTime(expiresAt)}.
+          {view.ended ? view.text : pairingWords.codeCardText(location.origin)}
         </CardDescription>
       </CardHeader>
-      <CardContent>
-        <p className="font-mono text-3xl font-semibold tracking-[0.2em]">
-          {code.slice(0, 3)} {code.slice(3)}
-        </p>
-      </CardContent>
+      {!view.ended ? (
+        <CardContent className="flex flex-col items-center gap-2">
+          <p className="font-mono text-3xl font-semibold tracking-[0.2em]">
+            {code.slice(0, 3)} {code.slice(3)}
+          </p>
+          <p className="text-sm text-muted-foreground">
+            <span
+              className="font-medium text-foreground tabular-nums"
+              data-testid="pair-code-left"
+            >
+              {pairingWords.left(view.countdown)}
+            </span>
+          </p>
+          <Button variant="outline" size="sm" onClick={copy}>
+            {copiedNow?.ok ? (
+              <CheckIcon data-icon="inline-start" />
+            ) : (
+              <CopyIcon data-icon="inline-start" />
+            )}
+            {copiedNow?.ok ? pairingWords.codeCopied : pairingWords.copyCode}
+          </Button>
+          {copiedNow && !copiedNow.ok && (
+            <p role="status" className="text-xs text-muted-foreground">
+              {pairingWords.codeCopyFailed}
+            </p>
+          )}
+        </CardContent>
+      ) : (
+        <CardContent>
+          <Button variant="outline" size="sm" onClick={again}>
+            <KeyRoundIcon data-icon="inline-start" />
+            {pairingWords.makeNew}
+          </Button>
+        </CardContent>
+      )}
     </Card>
   )
 }

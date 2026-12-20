@@ -2,6 +2,18 @@ import type { ChatEvent, Session, Status } from "./types"
 
 export type ChatGroup = { key: string; title: string; sessions: Session[] }
 
+export function listedNow(
+  sessions: Pick<Session, "id" | "sessionId" | "claudeId">[],
+  id: string,
+  claudeId: string | null | undefined
+): string | null {
+  if (!claudeId || sessions.some((x) => x.id === id)) return null
+  const s = sessions.find(
+    (x) => x.id !== id && (x.sessionId === claudeId || x.claudeId === claudeId)
+  )
+  return s ? s.id : null
+}
+
 export const isBusy = (s: Pick<Session, "status">) =>
   s.status === "working" || s.status === "starting"
 

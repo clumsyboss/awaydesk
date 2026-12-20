@@ -1,5 +1,5 @@
-# Runs the Hub's, the extension's and the relay's tests on every push and pull request.
-# Windows only: the Hub and the extension are built for Windows. Runs only in the public repository.
+# Runs the Hub's, the extension's and the relay's tests on every push and pull request, on Windows and on macOS
+# (the Hub and the extension are built for both). Runs only in the public repository.
 name: Tests
 
 on:
@@ -13,7 +13,11 @@ permissions:
 jobs:
   test:
     if: github.repository == 'clumsyboss/awaydesk'
-    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4

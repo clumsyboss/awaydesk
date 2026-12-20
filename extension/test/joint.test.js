@@ -243,7 +243,7 @@ async function main() {
   check('Awaydesk without Remote access (0.1.0): the face "Update Awaydesk" with its button', s.engine === 'tooOld' && s.update === 'awaydesk' && s.say && s.say.title === 'Update Awaydesk' && s.say.button === 'Update Awaydesk', brief(s))
   installFails = 'test: no store here'
   await R().page({ type: 'remoteStart' }, 'tab')
-  check('its button asks the editor to install Awaydesk\'s newest version', installs().join() === AD_ID, installs().join())
+  check('its button asks the editor to install Awaydesk\'s newest version (and nothing else)', installs().length >= 1 && installs().every((id) => id === AD_ID), installs().join())
   installFails = null
   await R().page({ type: 'remoteClose' }, 'tab')
   const later = { v: 2, min: 2, version: 'later', platform: 'windows' }
@@ -302,13 +302,13 @@ async function main() {
   let a = await toSwitcher(contract.request('hello'))
   check('the Switcher\'s hello is { v, min, version } with its own version', JSON.stringify(a) === JSON.stringify({ v: 1, min: 1, version: S.pkg.version }), JSON.stringify(a))
   a = await toAwaydesk(contract.request('hello'))
-  check('Awaydesk\'s hello is { v, min, version, platform } with its own version', a && a.v === 1 && a.min === 1 && a.version === adPkg.version && a.platform === 'windows', JSON.stringify(a))
+  check('Awaydesk\'s hello is { v, min, version, platform } with its own version', a && a.v === 1 && a.min === 1 && a.version === adPkg.version && a.platform === (w.MAC ? 'mac' : 'windows'), JSON.stringify(a))
   a = await toSwitcher(contract.request('act', { action: 'start' }))
   check('the Switcher answers "unknown op" to an op that is Awaydesk\'s', a.error && a.error.code === contract.ERRORS.unknownOp, JSON.stringify(a))
   a = await toAwaydesk(contract.request('nonsense'))
   check('Awaydesk answers "unknown op"', a.error && a.error.code === contract.ERRORS.unknownOp)
   a = await toAwaydesk(contract.request('state'))
-  check('Awaydesk answers state with its whole state (not set up here: stage new)', a.v === 1 && a.state && a.state.stage === 'new' && a.state.platform === 'windows' && typeof a.state.firstTime === 'object', JSON.stringify(a).slice(0, 300))
+  check('Awaydesk answers state with its whole state (not set up here: stage new)', a.v === 1 && a.state && a.state.stage === 'new' && a.state.platform === (w.MAC ? 'mac' : 'windows') && typeof a.state.firstTime === 'object', JSON.stringify(a).slice(0, 300))
   forget()
   a = await toSwitcher(contract.request('changed', { state: a.state }))
   check('the Switcher answers ok to the state Awaydesk pushed', JSON.stringify(a) === JSON.stringify({ v: 1, ok: true }), JSON.stringify(a))

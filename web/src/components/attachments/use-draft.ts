@@ -12,6 +12,10 @@ export function useDraft(key: string) {
     addFiles: (files: Iterable<File>) => drafts.addFiles(key, files),
     removeFile: (fileKey: string) => drafts.removeFile(key, fileKey),
     clear: () => drafts.clear(key),
+    snapshot: () => {
+      const kept = drafts.get(key)
+      return () => drafts.restore(key, kept)
+    },
     sent,
     ids: sent.map((a) => a.id),
     uploading: draft.files.some((f) => f.state === "uploading"),

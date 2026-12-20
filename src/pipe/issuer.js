@@ -128,7 +128,9 @@ async function ensureAccount({ directoryUrl, accountKey, accountUrl, email, make
 }
 
 async function issue(o) {
-  const { directoryUrl, accountKey, certKey, name, dns: adapter } = o
+  const { directoryUrl, accountKey, certKey, dns: adapter } = o
+  const names = Array.isArray(o.names) && o.names.length ? o.names : [o.name]
+  const name = names[0]
   if (!adapter || typeof adapter.createTxt !== 'function' || typeof adapter.removeTxt !== 'function') throw new IssueError('bad-input', 'No DNS adapter.')
   if (o.csr && certKey) throw new IssueError('bad-input', 'A key or a certificate request, not both.')
   const csrKey = o.csr ? csrPublicKey(o.csr) : null
@@ -144,8 +146,8 @@ async function issue(o) {
   }
   await step('account', 'The certificate authority did not accept the account.', () => joinAccount(client, { termsOfServiceAgreed: true }))
   const accountUrl = client.getAccountUrl()
-  const csr = o.csr ? o.csr : (await acme.crypto.createCsr({ altNames: [name] }, certKey))[1]
-  const order = await step('order', 'The certificate authority did not take the order.', () => client.createOrder({ identifiers: [{ type: 'dns', value: name }] }))
+  const csr = o.csr ? o.csr : (await acme.crypto.createCsr({ altNames: names }, certKey))[1]
+  const order = await step('order', 'The certificate authority did not take the order.', () => client.createOrder({ identifiers: names.map((value) => ({ type: 'dns', value })) }))
   const authzs = await step('order', 'The certificate authority did not say what to prove.', () => client.getAuthorizations(order))
   const status = new Map((authzs || []).map((a) => [a, a.status]))
   let reused = false
@@ -157,7 +159,7 @@ async function issue(o) {
     try {
       for (const authz of authzs) {
         const ident = String((authz.identifier && authz.identifier.value) || '').toLowerCase()
-        if (ident !== name.replace(/^\*\./, '').toLowerCase()) throw new IssueError('wrong-authz', 'The certificate authority asked to prove another name.')
+        if (!names.some((n) => ident === n.replace(/^\*\./, '').toLowerCase())) throw new IssueError('wrong-authz', 'The certificate authority asked to prove another name.')
         if (o.onAuthz) {
           try { await o.onAuthz(authz.url, authz.status) } catch (e) { throw new IssueError('state', 'The state of the order could not be saved (' + safeReason(e) + ').') }
         }
@@ -202,7 +204,10 @@ async function issue(o) {
     const cert = String(await step('download', 'The certificate could not be fetched.', () => client.getCertificate(done && done.finalize ? done : order)))
     const got = ca.fields()
     const info = certInfo(cert)
-    if (info.names.length !== 1 || info.names[0] !== name.toLowerCase()) throw Object.assign(new IssueError('wrong-names', 'The certificate is not for exactly ' + name + '.'), got)
+    const want = names.map((n) => n.toLowerCase())
+    if (info.names.length !== want.length || new Set(info.names).size !== want.length || !want.every((n) => info.names.includes(n))) {
+      throw Object.assign(new IssueError('wrong-names', 'The certificate is not for exactly ' + names.join(' and ') + '.'), got)
+    }
     const pub = (k) => (k instanceof crypto.KeyObject && k.type === 'public' ? k : crypto.createPublicKey(k)).export({ format: 'der', type: 'spki' }).toString('base64')
     if (pub(acme.crypto.splitPemChain(cert)[0]) !== pub(csrKey || certKey)) {
       if (o.takenCheck) throw Object.assign(new IssueError('order-taken', TAKEN), got, { foreignCert: cert })

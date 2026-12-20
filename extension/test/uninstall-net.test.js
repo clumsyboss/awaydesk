@@ -85,10 +85,10 @@ async function main() {
   const end = await w.until(() => /Result: \w+\./.test(readLog()), 120000)
   const t = readLog()
   check('the Hub finishes the removal instead of starting: remove.js ran with its own Node and every step is fine', !!end && /Result: done\./.test(t) &&
-    /found that Awaydesk's uninstall was not finished \(asked .* from .*clumsyboss\.awaydesk-0\.1\.0/.test(t) && /Ran the Hub's remove\.js with .*node\.exe.*: exit code 0\./.test(t) &&
+    /found that Awaydesk's uninstall was not finished \(asked .* from .*clumsyboss\.awaydesk-0\.1\.0/.test(t) && /Ran the Hub's remove\.js with .*node(\.exe|\/bin\/node).*: exit code 0\./.test(t) &&
     /  hooks: fine, changed/.test(t) && /  sign-in: fine, changed/.test(t), t)
   check('the copy it ran from is deleted once it has ended, and Awaydesk\'s folder with it', !!(await w.until(() => !fs.existsSync(w.ROOT), 30000)) &&
-    !!(await w.until(() => /Asked Windows to delete .* once this program has ended \(process \d+\)\./.test(readLog()), 10000)),
+    !!(await w.until(() => (w.MAC ? /Deleted .*, and then .* if it was empty\./ : /Asked Windows to delete .* once this program has ended \(process \d+\)\./).test(readLog()), 10000)),
     (fs.existsSync(w.ROOT) ? fs.readdirSync(w.ROOT).join(', ') : 'folder gone') + ' ' + readLog())
   check('everything is gone: the Hub, hooks, start at sign-in, data folder, the note, the lock', (await all()) && !fs.existsSync(LOCK), t)
   fs.rmSync(EXT, { recursive: true, force: true })

@@ -13,6 +13,8 @@ const SV = () => require('./svc')
 
 const DOWN_MS = 5 * 60 * 1000
 const RENEW_WARN_MS = 10 * 24 * 60 * 60 * 1000
+const APPS_SPREAD_MS = 7 * 24 * 60 * 60 * 1000
+const APPS_HOLD_MS = 7 * 24 * 60 * 60 * 1000
 const LABEL_CONFIRM_MS = 15 * 1000
 const CAA_UNCHECKED_MS =24 * 60 * 60 * 1000
 const LABEL_RECENT_MS = 30 * 1000
@@ -121,8 +123,10 @@ class PipeService extends EventEmitter {
     this.identity = null
     this.downTimer = null
     this.notifiedDown = false
-    this.handOff = innerTls({ context: () => this.ctx, hostname: () => (this.hosts ? this.hosts.name : null), accept: (t, peer) => this.o.app.acceptPipe(t, { address: peer.address, servername: t.servername }) })
-    this.renewal = new issuer.Renewal({ timers: this.s.timers, info: () => this.certInfo, renew: () => this.renew(), log: (s) => this.log(s), onResult: (ok, e) => this.renewed(ok, e) })
+    this.apps = o.apps || null
+    if (this.apps) { this.apps.client = () => this.client; this.apps.appsDomain = () => this.appsInUse() }
+    this.handOff = innerTls({ context: () => this.ctx, accepts: (name) => this.accepts(name), accept: (t, peer) => this.o.app.acceptPipe(t, { address: peer.address, servername: t.servername }) })
+    this.renewal = new issuer.Renewal({ timers: this.s.timers, info: () => this.renewInfo(), renew: () => this.renew(), log: (s) => this.log(s), onResult: (ok, e) => this.renewed(ok, e) })
     this.watch = null
     this.phones = new Set()
     this.hostSet = false
@@ -168,20 +172,80 @@ class PipeService extends EventEmitter {
       this.renewal.start()
       if (this.isService() && !this.passTimer) this.planPass()
       if (!this.watch) {
-        this.watch = new Watch({ name: identity.pcid + '.' + config.domain, search: this.s.search || publicSearch(), timers: this.s.timers,
+        this.watch = new Watch({ name: identity.pcid + '.' + config.domain, names: () => { const a = this.appsOffered(); return [identity.pcid + '.' + config.domain].concat(a ? [identity.pcid + '.' + a] : []) },
+          search: this.s.search || publicSearch(), timers: this.s.timers,
           known: () => knownOf(readState(this.dir), this.isService()),
           caa: this.caaCheck(), onResult: (r) => { if (!this.isService() || this.live()) this.watched(r) } })
         this.watch.start(this.s.watchFirstMs)
       }
     }
     if (this.isService() || this.regTimer) this.planRegistration()
+    if (on) this.appsRecheck()
     this.changed()
     return on
+  }
+
+  accepts(name) {
+    if (!this.hosts) return false
+    return name === this.hosts.name || (!!this.apps && this.apps.has(name))
+  }
+
+  appsOffered() {
+    if (!this.isService() || !this.config) return null
+    return SV().appsDomainOf((readState(this.dir).service || {}).info, this.config.domain)
+  }
+
+  appsInUse() {
+    const s = this.client && this.client.session
+    if (!s || !s.appsDomain || !this.identity || !this.certInfo) return null
+    const apps = this.appsOffered()
+    if (!apps || s.appsDomain !== apps) return null
+    return this.certInfo.names.includes('*.' + this.identity.pcid + '.' + apps) ? apps : null
+  }
+
+  askNames() {
+    const st = readState(this.dir).service || {}
+    const now = this.t.now()
+    const held = Number.isFinite(st.appsHeldUntil) && now < st.appsHeldUntil && st.appsHeldUntil - now <= APPS_HOLD_MS
+    const late = !!this.certInfo && this.certInfo.notAfter - now < RENEW_WARN_MS
+    const apps = held || late ? null : this.appsOffered()
+    return SV().certNames(this.identity.pcid, this.config.domain, apps)
+  }
+
+  renewInfo() {
+    const info = this.certInfo
+    if (!info || !this.isService() || !this.identity || !this.config) return info
+    const want = this.askNames()
+    const st = readState(this.dir).service || {}
+    const now = this.t.now()
+    if (want.length < 2 || want.every((n) => info.names.includes(n))) {
+      if (st.appsAskAt != null) this.setService((x) => { delete x.appsAskAt })
+      const offered = this.appsOffered()
+      const lacks = !!offered && !info.names.includes('*.' + this.identity.pcid + '.' + offered)
+      if (lacks && Number.isFinite(st.appsHeldUntil) && st.appsHeldUntil > now && st.appsHeldUntil - now <= APPS_HOLD_MS) return Object.assign({}, info, { renewAt: Math.min(info.renewAt, st.appsHeldUntil) })
+      return info
+    }
+    let at = st.appsAskAt
+    if (Number.isFinite(at) && at - now > APPS_SPREAD_MS) at = null
+    if (!Number.isFinite(at)) {
+      at = this.t.now() + Math.floor((this.s.random || Math.random)() * APPS_SPREAD_MS)
+      this.setService((x) => { x.appsAskAt = at })
+    }
+    return Object.assign({}, info, { renewAt: Math.min(info.renewAt, at) })
+  }
+
+  appsRecheck() {
+    if (!this.identity || !this.config || !this.client || !this.client.session) return
+    const apps = this.appsInUse()
+    if (apps !== (this.appsWas || null)) this.log(apps ? 'pipe: shared pages now open under the second domain' : 'pipe: shared pages open under the Remote access address again')
+    this.appsWas = apps
+    if (this.apps && typeof this.apps.keepUnder === 'function') this.apps.keepUnder('.' + this.identity.pcid + '.' + (apps || this.config.domain))
   }
 
   startClient() {
     const c = new PipeClient({
       relay: this.config.relay, identity: this.identity, labelHash: labelHash(this.config.label), clientName: 'remote-cc-hub/' + (this.o.version || '0'),
+      appHashes: this.apps ? this.apps.hashes(true) : [],
       onPhone: phoneHandler(this.handOff, this.o.app, this.phones, () => { this.lastPhoneAt = this.t.now() }),
       pass: this.isService() ? SV().readPass(this.dir) : null,
       ca: this.s.ca, lookup: this.s.lookup, timers: this.s.timers, WebSocket: this.s.WebSocket,
@@ -194,7 +258,9 @@ class PipeService extends EventEmitter {
         if (this.labelTimer) { this.t.clearTimeout(this.labelTimer); this.labelTimer = null }
         this.confirmLabel()
       } else this.sendLabel(null)
+      this.appsRecheck()
     })
+    c.on('apps-over', (limit) => { if (this.apps && typeof this.apps.over === 'function') this.apps.over(limit) })
     c.on('notice', (code) => {
       if (code === 'limit-label') { this.labelRefused(); return }
       if (code === 'pass' && this.isService()) { this.passEnded(); return }
@@ -362,7 +428,8 @@ class PipeService extends EventEmitter {
       host: this.hosts ? '••••••.' + this.hosts.address.split('.').slice(1).join('.') : null,
       phoneAddress: this.hosts ? '••••••' + this.hosts.address.slice(this.hosts.address.indexOf('.')) : null,
       cert: this.certInfo ? { expiresAt: this.certInfo.notAfter, renewAt: this.certInfo.renewAt, renewalFailed } : null,
-      watch: w ? { checkedAt: w.at, ok: !!w.ok, unknown, caa: w.caa || null, caaUncheckedSince, caaOneService: !!w.caaOne && w.caa !== 'wrong' && !caaWrong } : null,
+      pagesSeparate: !!this.appsInUse(),
+      watch: w ? { checkedAt: w.at, ok: !!w.ok, unknown, caa: w.caa || null, caaUncheckedSince, caaOneService: !!w.caaOne && w.caa !== 'wrong' && !caaWrong, caaWrong } : null,
       addressNotChanged: st.labelBack && typeof st.labelBack === 'object' ? (st.labelBack.unsure ? LABEL_BACK.unsure : LABEL_BACK.sure) : null,
       warning: warning || (unknown ? 'A certificate for this PC’s address appeared in the public logs that this PC did not ask for. If you didn’t set up Remote access again elsewhere, someone may control your DNS: turn Remote access off and check your DNS account.'
         : caaWrong ? 'The CAA records for this PC’s domain are no longer exactly the ones Remote access needs, so another certificate authority, or another way of checking, could issue a certificate for its address. Run npm run pipe:setup on the PC to put them right; if you did not change them, check your DNS account.' : certWarn),
@@ -383,6 +450,7 @@ class PipeService extends EventEmitter {
         askTimeInText: waiting && !!text && le.code === 'ceiling',
         lastError: le ? { code: le.code, at: le.at || null, text } : null }
       out.notice = this.limitUntil && this.t.now() < this.limitUntil ? SV().sentence('limit-bytes', { now: this.t.now() }) : null
+      out.limitNotice = out.notice !== null
     }
     return out
   }
@@ -572,8 +640,8 @@ class PipeService extends EventEmitter {
     if (!register) await this.quiet()
     if (!this.isService() || !this.identity) throw new Error('Remote access is off')
     const key = readText(files(this.dir).key)
-    const name = '*.' + this.identity.pcid + '.' + this.config.domain
-    const csr = await sv.makeCsr(key, name)
+    let names = this.askNames()
+    let csr = await sv.makeCsr(key, names)
     const c = this.issuerClient()
     let op = register ? 'register' : 'cert'
     let attempt = 0
@@ -585,9 +653,17 @@ class PipeService extends EventEmitter {
       const r = await c.send(op, fields)
       if (!this.live()) return null
       this.setService((x) => { x.lastAsk = this.t.now() })
+      if (names.length > 1 && (r.kind === 'stop' || (r.kind === 'wait' && ['ceiling', 'order-failed'].includes(r.code)))) {
+        this.log('pipe: the issuer did not give the certificate with the second domain (' + r.code + '); asking for one name')
+        this.setService((x) => { x.appsHeldUntil = this.t.now() + APPS_HOLD_MS; delete x.appsAskAt })
+        if (op !== 'register' && this.certInfo && this.certInfo.renewAt > this.t.now()) return null
+        names = this.askNames()
+        csr = await sv.makeCsr(key, names)
+        continue
+      }
       if (r.kind === 'ready') {
         let info
-        try { info = sv.saveReady(this.dir, r.body, key, name, this.t.now()) } catch (e) { if (e.code === 'cert-bad') this.certRefused(e); throw e }
+        try { info = sv.saveReady(this.dir, r.body, key, names, this.t.now()) } catch (e) { if (e.code === 'cert-bad') this.certRefused(e); throw e }
         this.svcError(null)
         this.reload()
         this.planResign()
@@ -716,7 +792,9 @@ class PipeService extends EventEmitter {
     }
     if (!this.live()) return info
     if (st.info && JSON.stringify(st.info.caa) !== JSON.stringify(info.caa)) this.log('pipe: the service’s list of CAA records changed')
+    const offered = this.appsOffered()
     this.setService((x) => { x.info = info; x.infoAt = this.t.now(); delete x.infoMismatch })
+    if (this.appsOffered() !== offered) { this.log(offered ? 'pipe: the service no longer offers a second domain for shared pages' : 'pipe: the service offers a second domain for shared pages'); this.renewal.plan(); this.appsRecheck(); this.changed() }
     return info
   }
 

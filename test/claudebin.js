@@ -99,6 +99,20 @@ async function main() {
     const r = await B.find({ platform: 'darwin', arch: 'arm64', env: {}, home: h, root })
     check('on macOS the extension\'s program is "claude"', r.found && r.version === '2.1.333' && /native-binary[\\/]claude$/.test(r.path))
   }
+  {
+    const h = path.join(tmp, 'h-mac2')
+    const prog = (rel, name) => path.join(h, rel, name, 'resources', 'native-binary', 'claude')
+    touch(prog('.cursor/extensions', 'anthropic.claude-code-2.1.350-darwin-x64'))
+    touch(prog('.windsurf/extensions', 'anthropic.claude-code-2.1.350-darwin-arm64'))
+    touch(prog('.vscode-oss/extensions', 'anthropic.claude-code-2.1.360-win32-x64'))
+    const arm = await B.find({ platform: 'darwin', arch: 'arm64', env: {}, home: h, root })
+    check('Mac (Apple silicon): another system\'s folder passed over, its own build first at the same version, from Windsurf\'s folder',
+      arm.found && arm.version === '2.1.350' && arm.path === prog('.windsurf/extensions', 'anthropic.claude-code-2.1.350-darwin-arm64') && arm.editor === '.windsurf', JSON.stringify(arm))
+    const intel = await B.find({ platform: 'darwin', arch: 'x64', env: {}, home: h, root })
+    check('Mac (Intel): never Apple silicon\'s program; Cursor\'s folder', intel.found && intel.path === prog('.cursor/extensions', 'anthropic.claude-code-2.1.350-darwin-x64') && intel.editor === '.cursor')
+    const win = await B.find({ platform: 'win32', arch: 'x64', env: {}, home: h, root })
+    check('Windows: a Mac\'s build is passed over', !win.found || win.source !== 'vscode-extension' || /win32-x64/.test(win.path))
+  }
 
   console.log('chats started with the program found')
   const fakeQuery = (log) => ({ options }) => {
@@ -136,6 +150,25 @@ async function main() {
     log.options = null
     const r = await inbox.send({ to: 'chat-1', text: 'hi', queryFn: q, env: {}, claude: { found: false, sentence: B.NONE_SENTENCE } })
     check('with no program it is not sent, and the reason is the plain sentence', !r.ok && r.reason === B.NONE_SENTENCE && !log.options)
+  }
+
+  console.log('signing in from a device: the program')
+  {
+    const { PhoneSignIn } = require('../src/signin')
+    const home = path.join(tmp, 'signin-home')
+    const prog = (rel, name) => path.join(home, rel, name, 'resources', 'native-binary', 'claude')
+    touch(prog('.cursor/extensions', 'anthropic.claude-code-2.1.9-darwin-arm64'))
+    touch(prog('.cursor/extensions', 'anthropic.claude-code-2.1.8-darwin-x64'))
+    touch(prog('.vscode/extensions', 'anthropic.claude-code-2.1.20-win32-x64').replace(/claude$/, 'claude.exe'))
+    const asked = []
+    const L = { claude: { resolveBin: () => null, bundled: (...a) => { asked.push(a); return [] } } }
+    const intel = new PhoneSignIn({ root: tmp, home, platform: 'darwin', arch: 'x64' }).binary(L)
+    const arm = new PhoneSignIn({ root: tmp, home, platform: 'darwin', arch: 'arm64' }).binary(L)
+    check('Mac: the program inside Claude Code in Cursor, built for this Mac (never Apple silicon\'s on an Intel Mac, never Windows\')',
+      intel === prog('.cursor/extensions', 'anthropic.claude-code-2.1.8-darwin-x64') && arm === prog('.cursor/extensions', 'anthropic.claude-code-2.1.9-darwin-arm64') && asked.length === 0, intel + ' / ' + arm)
+    const onPath = new PhoneSignIn({ root: tmp, home, platform: 'darwin' }).binary({ claude: { resolveBin: () => '/opt/homebrew/bin/claude' } })
+    check('Mac: one found by the Switcher (its PATH, the login shell) comes first', onPath === '/opt/homebrew/bin/claude')
+    check('none at all: null', new PhoneSignIn({ root: tmp, home: path.join(tmp, 'nobody'), platform: 'darwin' }).binary({ claude: { resolveBin: () => null, bundled: () => [] } }) === null)
   }
 
   fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })

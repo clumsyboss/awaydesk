@@ -30,7 +30,7 @@ The relay is in this repository too, in [`relay/`](relay/). You run your own.
 
 ## Run it
 
-You need Node 22.12 or newer, and Claude Code installed and signed in. The Hub is built and tested on Windows.
+You need Node 22.12 or newer, and Claude Code installed and signed in. The Hub is built and tested on Windows and macOS.
 
 ```
 npm install
@@ -43,7 +43,7 @@ To answer permission questions from chats open in VS Code, also run `npm run hoo
 
 Notifications need an HTTPS address: Remote access, or `npm run https:on` over Tailscale.
 
-To start the Hub when you sign in to Windows, run `npm run autostart:on`.
+To start the Hub when you sign in to Windows, or log in to your Mac, run `npm run autostart:on`.
 
 ## Remote access over the internet
 

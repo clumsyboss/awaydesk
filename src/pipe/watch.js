@@ -69,8 +69,14 @@ class Watch {
   async check() {
     let r
     try {
-      const found = await this.o.search(this.o.name)
+      const names = this.o.names ? this.o.names() : [this.o.name]
+      let found = []
+      for (const [i, n] of names.entries()) {
+        try { found = found.concat(await this.o.search(n)) } catch (e) { if (i === 0) throw e }
+      }
       r = Object.assign({ at: this.t.now(), ok: true }, compare(found, this.o.known()))
+      const seen = new Set()
+      r.unknown = r.unknown.filter((u) => { const k = u.serial + '|' + u.sha256; if (seen.has(k)) return false; seen.add(k); return true })
     } catch (e) {
       r = { at: this.t.now(), ok: false, unknown: [], error: String((e && e.message) || e).slice(0, 200) }
     }

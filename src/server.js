@@ -30,6 +30,7 @@ const { PcAccess, PcScreen, PcError } = require('./pc')
 const { Actions, ActionError } = require('./actions')
 const { pipeline } = require('stream')
 const { LocalApps, PlainError, localUrl, webUrl, looksLikeDebugger } = require('./localapps')
+const features = require('./features')
 const { Sharing } = require('./sharing')
 const { Snapshots } = require('./snapshot')
 const { ChatMeta } = require('./chatmeta')
@@ -37,6 +38,7 @@ const { Prompts } = require('./prompts')
 const { searchFile, searchChats, cleanQuery, LIMIT_ALL, LIMIT_ONE } = require('./search')
 const chatExport = require('./export')
 const { PipeService } = require('./pipe/service')
+const { PipeApps, APP_COOKIE, MAX_APPS, cookieValues } = require('./pipe-apps')
 const hooksLib = require('./hooks')
 const autostart = require('./autostart')
 
@@ -51,7 +53,21 @@ const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; ch
   '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2' }
 const RESET_MARGIN_MS = 30 * 1000
 const HISTORY_BYTES = 1536 * 1024
-const CSP = "default-src 'self'; connect-src 'self'; img-src 'self' data: blob:; style-src 'self'; script-src 'self'; font-src 'self'"
+const CSP = "default-src 'self'; connect-src 'self'; img-src 'self' data: blob:; style-src 'self'; script-src 'self'; font-src 'self'; frame-ancestors 'none'"
+const PIPE_HEADER_BYTES = 1024 * 1024
+const LOCAL_CONNECTIONS = 256
+const LOCAL_CONNECTIONS_PER_ADDRESS = 32
+const UPLOAD_REQUEST_MS = 5 * 60 * 1000
+const WS_PROTOCOL = 'awaydesk'
+const WS_KEY_PREFIX = 'awaydesk-key.'
+const LOCAL_COOKIE_VALUES = 64
+const COPY_TAKEN_LOG_MS = 24 * 60 * 60 * 1000
+const COOKIE_BACK_LOG_MS = 60 * 1000
+const TIDY_LINES = 180
+const TIDY_PARTS = 400
+const TIDY_FOLDERS = 2
+const DEVICE_LIVE_MAX = 16
+const COOKIE_NAME_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]{1,256}$/
 
 function loadToken(dir) {
   fs.mkdirSync(dir, { recursive: true })
@@ -65,8 +81,13 @@ function loadToken(dir) {
   return t
 }
 
+function ownDataFolder(dir) {
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+  if (process.platform !== 'win32') { try { if ((fs.statSync(dir).mode & 0o077) !== 0) fs.chmodSync(dir, 0o700) } catch {  } }
+}
+
 function loadHookSecret(dir) {
-  fs.mkdirSync(dir, { recursive: true })
+  ownDataFolder(dir)
   const f = path.join(dir, 'hook-secret')
   try {
     const t = fs.readFileSync(f, 'utf8').trim()
@@ -123,6 +144,8 @@ function same(a, b) {
 
 const kindOf = (e) => String((e && e.code) || (e && e.name) || 'error').replace(/[^A-Za-z0-9_]/g, '').slice(0, 40) || 'error'
 
+const UNEXPECTED = 'That didn’t work. Try again.'
+
 function assetNamesIn(dir) {
   try { return new Set(fs.readdirSync(path.join(dir, 'assets'), { withFileTypes: true }).filter((d) => d.isFile()).map((d) => d.name)) } catch { return new Set() }
 }
@@ -133,17 +156,96 @@ function keepRunning(log) {
   process.on('unhandledRejection', (e) => { try { log('a background task failed (' + kindOf(e) + ')') } catch {  } })
 }
 
-function cookieToken(req) {
-  const m = (req.via === 'pipe' ? /(?:^|;\s*)__Host-hub=([a-f0-9]{64})/ : /(?:^|;\s*)hub=([a-f0-9]{64})/).exec(req.headers.cookie || '')
-  return m ? m[1] : null
+function cookieTokens(req) {
+  const pipe = req.via === 'pipe'
+  return cookieValues(req.headers.cookie, pipe ? '__Host-hub' : 'hub').filter((v) => /^[a-f0-9]{64}$/.test(v)).slice(0, pipe ? 4 : LOCAL_COOKIE_VALUES)
+}
+
+const isLoopback = (a) => a === '::1' || /^(?:::ffff:)?127\./i.test(String(a || ''))
+
+function capConnections(srv, max, perAddress, counted = (a) => !isLoopback(a)) {
+  srv.maxConnections = max
+  const open = new Map()
+  srv.on('connection', (socket) => {
+    const a = socket.remoteAddress
+    if (!a || !counted(a)) return
+    const n = (open.get(a) || 0) + 1
+    if (n > perAddress) { socket.destroy(); return }
+    open.set(a, n)
+    socket.once('close', () => { const m = open.get(a) - 1; if (m > 0) open.set(a, m); else open.delete(a) })
+  })
+  return open
+}
+
+function protocolKey(header) {
+  if (typeof header !== 'string') return null
+  const keys = header.split(',').map((p) => p.trim()).filter((p) => p.startsWith(WS_KEY_PREFIX))
+  if (keys.length !== 1) return null
+  const k = keys[0].slice(WS_KEY_PREFIX.length)
+  return /^[a-f0-9]{64}$/.test(k) ? k : null
 }
 
 const VIA = ['local', 'tailnet', 'pipe']
-const APP_SHARING = ['localApps', 'shareApp', 'stopSharing']
-const PIPE_NO_SHARING = 'Opening apps from this PC through Remote access is coming soon.'
-const PIPE_NO_LINK = 'That page is on the PC. Opening it through Remote access is coming soon.'
-const soonError = (text) => Object.assign(new PlainError(text), { soon: true })
+const PIPE_REFUSALS = {
+  'old-relay': 'Opening pages from this PC through Remote access needs an update of the Awaydesk (beta) service.',
+  full: 'Up to 8 pages can be shared through Remote access at once. Stop sharing one first.',
+  'not-now': 'The page couldn\'t be shared just now. Try again in a minute.',
+}
+const pipeRefusal = (reason) => Object.assign(new PlainError(PIPE_REFUSALS[reason] || PIPE_REFUSALS['not-now']), { reason: PIPE_REFUSALS[reason] ? reason : 'not-now' })
+const GATE_STYLE = 'body{font:16px/1.5 system-ui,sans-serif;max-width:32rem;margin:3rem auto;padding:0 1rem}h1{font-size:1.25rem}'
+const GATE_CSP = "default-src 'none'; style-src 'sha256-" + crypto.createHash('sha256').update(GATE_STYLE).digest('base64') + "'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+const gatePage = (title, text) => '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">' +
+  '<meta name="color-scheme" content="light dark"><title>' + title + '</title><style>' + GATE_STYLE + '</style></head><body><h1>' + title + '</h1>' + (text ? '<p>' + text + '</p>' : '') + '</body></html>'
+const GATE_NO_SIGN_IN = gatePage('Open this from Awaydesk', 'This page is on your PC. To see it, open it from Awaydesk on a device you have signed in.')
+const GATE_OLD_TICKET = gatePage('This link has been used or is too old', 'Open the page again from Awaydesk.')
+const GATE_NOT_SHARED = gatePage('This page isn\'t shared any more.', '')
 const fromOtherSite = (req) => { const site = req.headers['sec-fetch-site']; return site === 'cross-site' || site === 'same-site' }
+function onlyCookie(req, name) {
+  if (req.headers.cookie == null) return
+  const v = cookieValues(req.headers.cookie, name)
+  if (v.length) req.headers.cookie = v.map((x) => name + '=' + x).join('; ')
+  else delete req.headers.cookie
+}
+function foreignCookieNames(header, keep, most) {
+  if (header == null) return []
+  const seen = new Map()
+  const h = String(header)
+  for (let at = 0, k = 0; at < h.length && k < TIDY_PARTS; k++) {
+    let end = h.indexOf(';', at)
+    if (end < 0) end = h.length
+    const part = h.slice(at, end)
+    at = end + 1
+    const i = part.indexOf('=')
+    const n = (i < 0 ? part : part.slice(0, i)).trim()
+    if (!n || n === keep || /^__host-/i.test(n) || !COOKIE_NAME_RE.test(n)) continue
+    seen.set(n, (seen.get(n) || 0) + part.length)
+  }
+  return [...seen].sort((a, b) => b[1] - a[1]).slice(0, most).map((x) => x[0])
+}
+function tidyFor(header, name, reqPath, keep) {
+  const labels = typeof name === 'string' ? name.split('.') : []
+  if (header == null || labels.length < 4) return []
+  const domains = []
+  for (let i = labels.length - 2; i >= 1; i--) domains.push(labels.slice(i).join('.'))
+  const paths = ['/']
+  const parts = String(reqPath || '/').split('/').slice(1, -1)
+  for (let i = 0; i < Math.min(parts.length, TIDY_FOLDERS) && /^[A-Za-z0-9._~!$&'()*+,=:@%-]{1,64}$/.test(parts[i]); i++) {
+    const p = '/' + parts.slice(0, i + 1).join('/')
+    paths.push(p, p + '/')
+  }
+  const names = foreignCookieNames(header, keep, Math.max(1, Math.floor(TIDY_LINES / (domains.length * paths.length))))
+  return names.flatMap((n) => domains.flatMap((d) => paths.map((p) => n + '=; Domain=' + d + '; Path=' + p + '; Max-Age=0; Secure')))
+}
+const FRAME_DESTS = new Set(['iframe', 'frame', 'embed', 'object', 'fencedframe'])
+function pathOnly(url) {
+  if (typeof url !== 'string' || url[0] !== '/') return false
+  for (const part of url.split('?')[0].split(/[/\\]/)) {
+    let plain = part
+    try { plain = decodeURIComponent(part) } catch {  }
+    if (part === '..' || plain.split(/[/\\]/).includes('..')) return false
+  }
+  return true
+}
 
 function createServer(opts) {
   const o = opts || {}
@@ -165,16 +267,29 @@ function createServer(opts) {
   const playground = o.playground || path.join(DATA, 'playground')
   fs.mkdirSync(playground, { recursive: true })
   const devices = o.devices || new Devices(o.devicesPath || path.join(DATA, 'devices.json'))
-  const whoIs = (req) => {
-    const c = cookieToken(req)
-    if (!c) return null
-    if (same(c, token)) return req.via === 'pipe' ? null : { id: 'link', name: 'Signed in with the link', link: true }
-    return devices.check(c)
+  const byCookie = (req) => {
+    const values = cookieTokens(req)
+    if (!values.length) return null
+    const link = req.via === 'pipe' ? -1 : values.findIndex((c) => same(c, token))
+    const found = devices.checkAny(link < 0 ? values : values.slice(0, link))
+    if (found) return { who: found.device, token: found.token }
+    return link < 0 ? null : { who: { id: 'link', name: 'Signed in with the link', link: true }, token: null }
   }
+  const signedInBy = (req) => req.signedInWith || byCookie(req)
+  const whoIs = (req) => { const s = signedInBy(req); return s ? s.who : null }
   const authed = (req) => !!whoIs(req)
   const signIn = (dev, via) =>
-    via === 'pipe' ? '__Host-hub=' + dev.token + '; Secure; HttpOnly; SameSite=Lax; Path=/; Max-Age=31536000'
-      : 'hub=' + dev.token + '; HttpOnly; SameSite=Lax; Path=/; Max-Age=31536000' + (via === 'tailnet' ? '; Secure' : '')
+    via === 'pipe' ? '__Host-hub=' + dev.token + '; Secure; HttpOnly; SameSite=Lax; Path=/; Max-Age=31536000; Priority=High'
+      : 'hub=' + dev.token + '; HttpOnly; SameSite=Lax; Path=/; Max-Age=31536000' + (via === 'tailnet' ? '; Secure' : '') + '; Priority=High'
+  const copyLogged = new Map()
+  const logOnce = (kind, id, every, text) => {
+    const k = kind + ':' + id + ':' + text
+    const now = Date.now()
+    if (now - (copyLogged.get(k) || -Infinity) < every) return
+    copyLogged.set(k, now)
+    if (copyLogged.size > 1000) for (const [x, at] of copyLogged) if (now - at > COPY_TAKEN_LOG_MS) copyLogged.delete(x)
+    log(text)
+  }
   const chatMeta = o.chatMeta || new ChatMeta(o.chatMetaPath || path.join(DATA, 'chat-meta.json'))
   const prompts = o.prompts || new Prompts(o.promptsPath || path.join(DATA, 'prompts.json'))
   const MAX_EXPORTS_AT_ONCE = 2
@@ -307,9 +422,15 @@ function createServer(opts) {
 
   function handle(req, res, via) {
     req.via = via
+    const cookies = via === 'pipe' ? req.headers.cookie : undefined
+    if (via === 'pipe') onlyCookie(req, '__Host-hub')
     const url = urlOf(req)
     if (!url) { if (via === 'pipe') req.socket.destroy(); else res.writeHead(400, { Connection: 'close' }).end(); return }
     if (via === 'pipe' && !pipeGate(req, res, url)) return
+    if (via === 'pipe' && cookies != null && whoIs(req)) {
+      const lines = tidyFor(cookies, pipeName(), url.pathname, '__Host-hub')
+      if (lines.length) res.setHeader('Set-Cookie', lines)
+    }
     const fromAfar = via !== 'local'
     const hm = /^\/claude-hub\/hooks\/([a-f0-9]{64})\/(permission|pretooluse|notification)$/.exec(url.pathname)
     const hellom = /^\/claude-hub\/hello\/([a-f0-9]{64})$/.exec(url.pathname)
@@ -351,6 +472,7 @@ function createServer(opts) {
           const id = body.id
           if (typeof id !== 'string' || !devices.remove(id)) { answer({ ok: false, error: 'That device is not connected any more.' }); return }
           push.unsubscribe(id)
+          appDeviceGone(id)
           log('a device was removed (from the extension)')
           for (const other of wss.clients) if (other.deviceId === id) { send(other, { type: 'signedOut' }); other.close() }
           broadcastDevices()
@@ -411,16 +533,39 @@ function createServer(opts) {
         const ticket = body && typeof body.ticket === 'string' ? body.ticket : null
         const code = body && (typeof body.code === 'string' || typeof body.code === 'number') ? body.code : null
         if (!ticket && via === 'pipe') { failed(body && body.code != null ? 'ticketOnly' : 'invalid'); return }
-        const dev = ticket ? devices.redeemTicket(ticket, name, req.headers['user-agent']) : body && devices.redeem(code, name, req.headers['user-agent'])
+        const tried = ticket ? null : body ? devices.redeemCode(code, name, req.headers['user-agent']) : { reason: 'wrong' }
+        const dev = ticket ? devices.redeemTicket(ticket, name, req.headers['user-agent']) : tried.dev || null
+        if (tried && tried.expiresAt) all({ type: 'pairCodeEnded', expiresAt: tried.expiresAt, why: tried.dev ? 'used' : 'tooMany' })
         if (!dev) {
           if (via === 'pipe') failed('invalid')
-          else json(403, ticket ? { ok: false, reason: 'invalid' } : { ok: false })
+          else json(403, ticket ? { ok: false, reason: 'invalid' } : { ok: false, reason: tried.reason })
           return
         }
         log('a new device signed in with a pairing ' + (ticket ? 'link' : 'code') + ' (' + via + '): ' + name)
         newDevice(dev, name, via)
         json(200, { ok: true }, { 'Set-Cookie': signIn(dev, via) })
       }).catch((e) => { log('a pairing request could not be handled (' + kindOf(e) + ')'); if (!res.headersSent) res.writeHead(500).end(); else res.destroy() })
+      return
+    }
+    if (url.pathname === '/resume') {
+      if (req.method !== 'POST') { res.writeHead(405).end(); return }
+      const site = req.headers['sec-fetch-site']
+      const json = /^application\/json\s*(;|$)/i.test(String(req.headers['content-type'] || ''))
+      if (!sameOrigin(req, via) || (site !== undefined && site !== 'same-origin') || !json) { res.writeHead(403, { 'Cache-Control': 'no-store' }).end(); return }
+      readJson(req, 1024).then((body) => {
+        const key = body && typeof body.key === 'string' && /^[a-f0-9]{64}$/.test(body.key) ? body.key : null
+        const dev = key && !same(key, token) ? devices.check(key) : null
+        const answer = (status, obj, extra) => res.writeHead(status, Object.assign({ 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }, extra || {})).end(JSON.stringify(obj))
+        if (!dev) {
+          if (via === 'pipe' && !door.resumeFailed(req.socket.pipeAddress)) answer(429, { ok: false, reason: 'tooMany' }, { 'Retry-After': '600' })
+          else answer(403, { ok: false, reason: 'unknown' })
+          return
+        }
+        const had = cookieTokens(req).some((c) => same(c, key))
+        if (!had) logOnce('back', dev.id, COOKIE_BACK_LOG_MS, 'a device\'s sign-in cookie was put back (' + via + ')')
+        const lines = via === 'pipe' && cookies != null ? tidyFor(cookies, pipeName(), url.pathname, '__Host-hub') : []
+        answer(200, { ok: true, restored: !had }, { 'Set-Cookie': lines.concat(signIn({ token: key }, via)) })
+      }, () => res.writeHead(400).end()).catch((e) => { log('a sign-in request could not be handled (' + kindOf(e) + ')'); if (!res.headersSent) res.writeHead(500).end(); else res.destroy() })
       return
     }
     if (url.pathname === '/upload') {
@@ -611,13 +756,14 @@ function createServer(opts) {
         'Content-Type': TYPES['.html'],
         'Cache-Control': 'no-store',
         'Content-Security-Policy': CSP,
+        'X-Frame-Options': 'DENY',
         'X-Content-Type-Options': 'nosniff',
         'Referrer-Policy': 'no-referrer',
       })).end(body)
     })
   }
 
-  const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE_BYTES })
+  const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE_BYTES, handleProtocols: (offered) => (offered.has(WS_PROTOCOL) ? WS_PROTOCOL : false) })
   const send = (ws, msg) => { if (ws.readyState === 1) ws.send(JSON.stringify(msg)) }
   const all = (msg) => { for (const ws of wss.clients) send(ws, msg) }
 
@@ -727,6 +873,7 @@ function createServer(opts) {
   const sharing = o.sharing || new Sharing({ apps: localApps, hubPorts, tailscale: o.tailscale, mode: o.shareMode, identity: o.identity, isDebugger: o.isDebugger,
     addresses: o.tailscaleAddresses || tailscaleAddresses, statePath: o.sharingPath || path.join(DATA, 'sharing.json'), log })
   sharing.on('change', () => all({ type: 'sharing', apps: sharing.list() }))
+  sharing.on('ended', (e) => all({ type: 'sharingEnded', port: e.port, why: e.why }))
   const snapshots = o.snapshots || new Snapshots({ dir: o.snapshotDir || path.join(DATA, 'snapshots'), log })
   const opener = o.opener || require('./opener')
   const pcName = o.pcName || os.hostname()
@@ -743,14 +890,23 @@ function createServer(opts) {
         const fromPhone = (a) => (a.pid ? actions.ownerOf([a.pid].concat(a.parents || [])) : null)
         return { pcName: names(), apps: apps.map((a) => ({ port: a.port, title: a.title, program: a.program, folder: a.folder, url: a.url, shared: sharing.get(a.port), fromPhone: fromPhone(a) })) }
       }
-      case 'shareApp': return sharing.share(Number(m.port))
+      case 'shareApp': return ws && ws.via === 'pipe' ? sharePipe(Number(m.port), ws) : sharing.share(Number(m.port))
       case 'stopSharing': await sharing.stop(Number(m.port), 'stopped from the phone'); return {}
       case 'openLink': {
         const lu = localUrl(m.url, { hubPorts, pcName, pcNames: pcNames() })
         if (!lu) return { external: true }
+        if (ws && ws.via === 'pipe') {
+          const name = typeof sharing.pipeNameOf === 'function' ? sharing.pipeNameOf(lu.port) : null
+          if (name) {
+            const k = pipeApps.ticket(ws.deviceId, lu.port, name)
+            if (!k) throw pipeRefusal('not-now')
+            return { phoneUrl: enterUrl(name, k, lu.path) }
+          }
+          if (pipeApps.relayLimit() === 0) throw pipeRefusal('old-relay')
+          return { needsShare: true, port: lu.port }
+        }
         const s = sharing.get(lu.port)
-        if (s) return { phoneUrl: s.phoneUrl.replace(/\/$/, '') + lu.path }
-        if (ws && ws.via === 'pipe') throw soonError(PIPE_NO_LINK)
+        if (s && s.phoneUrl) return { phoneUrl: s.phoneUrl.replace(/\/$/, '') + lu.path }
         return { needsShare: true, port: lu.port }
       }
       case 'snapshot': {
@@ -777,6 +933,17 @@ function createServer(opts) {
       }
     }
     return null
+  }
+  async function sharePipe(port, ws) {
+    const limit = pipeApps.relayLimit()
+    if (limit === 0) throw pipeRefusal('old-relay')
+    if (limit == null || typeof sharing.pipeNameOf !== 'function') throw pipeRefusal('not-now')
+    if (!sharing.pipeNameOf(port) && sharing.pipeCount() >= MAX_APPS) throw pipeRefusal('full')
+    let r
+    try { r = await sharing.share(port, { via: 'pipe' }) } catch (e) { throw e && e.pipeCode ? pipeRefusal(e.pipeCode) : e }
+    const k = r && r.name ? pipeApps.ticket(ws.deviceId, port, r.name) : null
+    if (!k) throw pipeRefusal('not-now')
+    return { openUrl: enterUrl(r.name, k, '/'), since: r.since, until: r.until, pipe: true }
   }
 
   const pcAccess = o.pcAccess || new PcAccess(o.pcAccessPath || path.join(DATA, 'pc-access.json'), { log })
@@ -1100,7 +1267,7 @@ function createServer(opts) {
 
   function removeEveryDevice() {
     const ids = devices.removeAll()
-    for (const id of ids) push.unsubscribe(id)
+    for (const id of ids) { push.unsubscribe(id); appDeviceGone(id) }
     const gone = new Set(ids)
     for (const other of wss.clients) if (gone.has(other.deviceId)) { send(other, { type: 'signedOut' }); other.close() }
     broadcastDevices()
@@ -1108,18 +1275,32 @@ function createServer(opts) {
   }
 
   wss.on('connection', (ws, req) => {
-    const who = whoIs(req)
+    const signed = signedInBy(req)
+    const who = signed ? signed.who : null
     ws.deviceId = who ? who.id : null
     ws.deviceName = who ? who.name : null
+    const planted = !!signed && !who.link && !req.signedInWith && (() => {
+      const others = cookieTokens(req).filter((c) => c !== signed.token)
+      const other = others.length ? devices.checkAny(others, true) : null
+      return !!other && other.device.id !== who.id
+    })()
+    Object.defineProperty(ws, 'signInToken', { value: signed && !who.link && !planted ? signed.token : null, enumerable: false })
+    const cookieToo = (() => { const c = req.signedInWith ? byCookie(req) : signed; return !!(c && who && c.who.id === who.id) })()
     ws.via = VIA.includes(req.via) ? req.via : 'local'
     ws.lastPong = Date.now()
+    if (ws.deviceId && ws.deviceId !== 'link') {
+      const mine = [...wss.clients].filter((c) => c !== ws && c.deviceId === ws.deviceId && c.readyState === c.OPEN)
+      for (const old of mine.slice(0, Math.max(0, mine.length + 1 - DEVICE_LIVE_MAX))) { try { old.terminate() } catch {  } }
+    }
     ws.on('error', (e) => log('a live connection was closed after a fault (' + kindOf(e) + ')'))
     ws.on('pong', () => { ws.lastPong = Date.now() })
     ws.watchRuns = new Set()
     ws.behindRuns = new Set()
     send(ws, { type: 'hello', sessions: everything(), defaults: { cwd: playground }, away: remote.away, accounts: accounts.list(), overview: (accountsNow() || {}).overview || null,
       devices: devices.list(), me: ws.deviceId, agents: lastAgents, push: pushState(ws.deviceId), signin: signins.state(), sharing: sharing.list(), pcName: names(), pc: pcAccess.get(),
-      chatMeta: chatMeta.all(), waiting: lastWaiting, schedules: schedulesNow(), pinning: pins.pending(), via: ws.via, pipe: !!pipeHost,
+      chatMeta: chatMeta.all(), waiting: lastWaiting, schedules: schedulesNow(), pinning: pins.pending(), via: ws.via, pipe: !!pipeHost, signInCookie: cookieToo,
+        features: features.enabled(),
+        acks: true,
         timeZone: (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || null } catch { return null } })() })
     let watch = null
     const unwatch = () => { if (watch) { clearInterval(watch.timer); watch = null; ws.watchId = null; ws.tail = null } }
@@ -1151,6 +1332,7 @@ function createServer(opts) {
       let m
       try { m = JSON.parse(String(raw)) } catch { return }
       if (!m || typeof m.type !== 'string') return
+      if (typeof m.ack === 'string' && /^[a-z0-9]{1,40}$/.test(m.ack)) send(ws, { type: 'ack', ack: m.ack })
       const text = typeof m.text === 'string' ? m.text.slice(0, 100000) : ''
       const attached = uploads.pick(m.attachments)
       try {
@@ -1178,13 +1360,12 @@ function createServer(opts) {
         }
         if (LOCAL_REQUESTS.includes(m.type)) {
           const reqId = typeof m.reqId === 'string' || typeof m.reqId === 'number' ? m.reqId : null
-          if (ws.via === 'pipe' && APP_SHARING.includes(m.type)) { send(ws, { type: m.type + 'Result', reqId, ok: false, soon: true, error: PIPE_NO_SHARING }); return }
           try {
             send(ws, Object.assign({ type: m.type + 'Result', reqId, ok: true }, await localRequest(m, ws)))
           } catch (e) {
             const known = e instanceof PlainError || e instanceof FileError
             if (!known) log(m.type + ' failed: ' + ((e && e.message) || e))
-            send(ws, Object.assign({ type: m.type + 'Result', reqId, ok: false, error: known ? e.message : 'That didn’t work.' }, e && e.soon ? { soon: true } : {}))
+            send(ws, Object.assign({ type: m.type + 'Result', reqId, ok: false, error: known ? e.message : 'That didn’t work.' }, e && e.reason ? { reason: e.reason } : {}))
           }
           return
         }
@@ -1426,9 +1607,14 @@ function createServer(opts) {
         } else if (m.type === 'removeDevice') {
           if (typeof m.id !== 'string' || !devices.remove(m.id)) return
           push.unsubscribe(m.id)
+          appDeviceGone(m.id)
           log('a device was removed')
           for (const other of wss.clients) if (other.deviceId === m.id) { send(other, { type: 'signedOut' }); other.close() }
           broadcastDevices()
+        } else if (m.type === 'signInKey') {
+          if (!ws.deviceId || ws.deviceId === 'link' || !ws.signInToken) { send(ws, { type: 'signInKey', ok: false }); return }
+          logOnce('copy', ws.deviceId, COPY_TAKEN_LOG_MS, 'a device took its sign-in copy (' + ws.via + ')')
+          send(ws, { type: 'signInKey', ok: true, device: ws.deviceId, key: ws.signInToken })
         } else if (m.type === 'visible') {
           ws.visible = !!m.on
           if (ws.visible) notifier.seen(ws.deviceId)
@@ -1488,13 +1674,17 @@ function createServer(opts) {
         }
       } catch (e) {
         if (['chatMeta', 'prompts', 'promptSave', 'promptDelete', 'search', 'exportChat'].includes(m.type)) reply(m.type, m, { ok: false, error: 'That did not work. Try again.' })
-        else send(ws, { type: 'error', text: (e && e.message) || String(e) })
+        else {
+          log('a ' + String(m.type).replace(/[^A-Za-z]/g, '').slice(0, 30) + ' request from a device failed (' + kindOf(e) + ')')
+          send(ws, { type: 'error', text: UNEXPECTED })
+        }
       }
     })
   })
 
   function upgrade(req, socket, head, via) {
     req.via = via
+    if (via === 'pipe') onlyCookie(req, '__Host-hub')
     const url = urlOf(req)
     if (!url) { socket.destroy(); return }
     if (via === 'pipe') {
@@ -1506,6 +1696,9 @@ function createServer(opts) {
       : via === 'tailnet'
         ? [req.headers['x-forwarded-host'], req.headers.host].some((h) => typeof h === 'string' && origin === 'https://' + h)
         : origin === 'http://' + req.headers.host || origin === 'https://' + req.headers.host
+    const key = okOrigin && url.pathname === '/ws' ? protocolKey(req.headers['sec-websocket-protocol']) : null
+    const dev = key ? devices.check(key) : null
+    if (dev) req.signedInWith = { who: dev, token: key }
     if (url.pathname !== '/ws' || !authed(req) || !okOrigin) {
       if (via === 'pipe') door.upgradeFailed(socket.pipeAddress)
       socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n')
@@ -1525,6 +1718,7 @@ function createServer(opts) {
       let dropped = false
       for (const ws of wss.clients) if (ws.deviceId && ws.deviceId !== 'link' && !known.has(ws.deviceId)) { send(ws, { type: 'signedOut' }); ws.close(); dropped = true }
       if (dropped) broadcastDevices()
+      for (const s of pipeSockets) if (s.appDevice && !known.has(s.appDevice)) appDeviceGone(s.appDevice)
     } catch {  }
     for (const ws of wss.clients) {
       if (now - (ws.lastPong || 0) > HEARTBEAT_DEAD_MS) { ws.terminate(); continue }
@@ -1533,22 +1727,132 @@ function createServer(opts) {
   }, HEARTBEAT_MS)
   heartbeat.unref()
 
-  const pipeHttp = http.createServer(oneConnection('a request', (req, res) => handle(req, res, 'pipe')))
+  const pipeHttp = http.createServer({ maxHeaderSize: PIPE_HEADER_BYTES }, oneConnection('a request', (req, res) => handle(req, res, 'pipe')))
   pipeHttp.on('upgrade', oneConnection('an upgrade', (req, socket, head) => upgrade(req, socket, head, 'pipe')))
   pipeHttp.on('clientError', (e, socket) => socket.destroy())
+
+  const pipeApps = o.pipeApps || new PipeApps({ hubName: pipeName, onRemove: (name) => { dropApp(name); if (typeof sharing.pipeGone === 'function') sharing.pipeGone(name) },
+    onOver: (limit) => { if (typeof sharing.pipeOver === 'function') sharing.pipeOver(limit).catch(() => {}) } })
+  if (typeof sharing.usePipe === 'function') sharing.usePipe({ add: () => pipeApps.add(), remove: (n) => pipeApps.remove(n), origin: (n) => appOrigin(n) })
+  function dropApp(name) {
+    for (const s of pipeSockets) if (s.appName === name) s.destroy()
+  }
+  function appDeviceGone(id) {
+    pipeApps.forgetDevice(id)
+    for (const s of pipeSockets) if (s.appDevice === id) s.destroy()
+  }
+  const appHost = (name) => name + ((pipeHost && /:\d+$/.exec(pipeHost)) || [''])[0]
+  const appOrigin = (name) => 'https://' + appHost(name)
+  const enterUrl = (name, ticket, to) => appOrigin(name) + '/__awaydesk/enter?k=' + ticket + '&to=' + encodeURIComponent(to || '/')
+  const safeTo = (to) => (typeof to === 'string' && to.length <= 2048 && to[0] === '/' && to[1] !== '/' && !/[^\x21-\x7e]|\\/.test(to) ? to : '/')
+  function appSignIn(req, name) {
+    const known = new Set(devices.list().map((d) => d.id))
+    for (const v of cookieValues(req.headers.cookie, APP_COOKIE)) {
+      const c = pipeApps.cookieFor(v, name)
+      if (c && known.has(c.device)) return c
+    }
+    return null
+  }
+  const STRICT = 'max-age=63072000'
+  const gateHeaders = (extra) => Object.assign({ 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': GATE_CSP, 'X-Frame-Options': 'DENY',
+    'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Cache-Control': 'no-store', 'Strict-Transport-Security': STRICT, Connection: 'close' }, extra || {})
+  function appGate(req, res) {
+    const socket = req.socket
+    clearTimeout(socket.headTimer)
+    const name = socket.appName
+    if (!pipeHost || typeof name !== 'string' || req.headers.host !== appHost(name)) { socket.destroy(); return null }
+    const answer = (status, headers, body) => {
+      if (res) { res.writeHead(status, headers).end(body); return null }
+      const lines = ['HTTP/1.1 ' + status + ' ' + http.STATUS_CODES[status]]
+      for (const [k, v] of Object.entries(Object.assign({}, headers, { 'Content-Length': String(Buffer.byteLength(body || '')), Connection: 'close' }))) lines.push(k + ': ' + v)
+      socket.end(lines.join('\r\n') + '\r\n\r\n' + (body || ''), () => socket.destroy())
+      return null
+    }
+    const plain400 = () => answer(400, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store', 'Strict-Transport-Security': STRICT, Connection: 'close' }, '')
+    if (!pathOnly(req.url)) return plain400()
+    if (!res && String(req.headers.upgrade || '').trim().toLowerCase() !== 'websocket') return plain400()
+    const who = pipeApps.has(name) ? appSignIn(req, name) : null
+    if (res && !who) {
+      const t = setTimeout(() => { if (!req.complete) socket.destroy() }, door.limits.requestMs)
+      t.unref()
+      res.once('close', () => clearTimeout(t))
+      req.once('end', () => clearTimeout(t))
+    }
+    if (!who && !door.unsignedRequest(socket.pipeAddress)) {
+      return answer(429, { 'Content-Type': 'text/plain; charset=utf-8', 'Retry-After': '60', 'Strict-Transport-Security': STRICT, Connection: 'close' }, 'Too many requests. Wait a minute.')
+    }
+    const proxy = pipeApps.has(name) && typeof sharing.pipeProxy === 'function' ? sharing.pipeProxy(name) : null
+    if (!proxy) return answer(404, gateHeaders(), GATE_NOT_SHARED)
+    const rawPath = String(req.url).split('?')[0]
+    let plainPath = rawPath
+    try { plainPath = decodeURIComponent(rawPath) } catch {  }
+    if (/^\/+__awaydesk(\/|$)/i.test(plainPath) || /^\/+__awaydesk(\/|$)/i.test(rawPath)) {
+      if (!res || rawPath !== '/__awaydesk/enter' || req.method !== 'GET') return answer(404, gateHeaders(), '')
+      const query = new URLSearchParams(String(req.url).slice(rawPath.length + 1))
+      const got = pipeApps.redeem(query.get('k'), name)
+      if (!got || !devices.list().some((d) => d.id === got.device)) {
+        if (!door.ticketFailed(socket.pipeAddress)) return answer(429, { 'Content-Type': 'text/plain; charset=utf-8', 'Retry-After': '600', 'Strict-Transport-Security': STRICT, Connection: 'close' }, 'Too many requests. Wait a minute.')
+        return answer(403, gateHeaders(), GATE_OLD_TICKET)
+      }
+      const value = pipeApps.cookie(got)
+      door.signedIn(socket)
+      socket.appDevice = got.device
+      res.once('finish', () => armHead(socket))
+      res.writeHead(303, { Location: appOrigin(name) + safeTo(query.get('to')), 'Set-Cookie': APP_COOKIE + '=' + value + '; Secure; HttpOnly; SameSite=Lax; Path=/; Priority=High',
+        'Referrer-Policy': 'no-referrer', 'Cache-Control': 'no-store', 'Strict-Transport-Security': STRICT, 'Content-Length': '0' }).end()
+      return null
+    }
+    if (!who) return answer(403, gateHeaders(), GATE_NO_SIGN_IN)
+    door.signedIn(socket)
+    socket.appDevice = who.device
+    const site = req.headers['sec-fetch-site']
+    const fromElsewhere = site === 'same-site' || site === 'cross-site'
+    if ((fromElsewhere && (req.headers['sec-fetch-mode'] !== 'navigate' || (req.method !== 'GET' && req.method !== 'HEAD'))) ||
+      (FRAME_DESTS.has(req.headers['sec-fetch-dest']) && site !== 'same-origin')) {
+      return answer(403, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store', 'Strict-Transport-Security': STRICT, 'X-Frame-Options': 'DENY',
+        'Content-Security-Policy': "frame-ancestors 'none'", Connection: 'close' }, '')
+    }
+    if (!res && req.headers.origin != null && req.headers.origin !== appOrigin(name)) {
+      return answer(403, { 'Strict-Transport-Security': STRICT }, '')
+    }
+    if (res && site == null && req.method !== 'GET' && req.method !== 'HEAD' && req.headers.origin != null && req.headers.origin !== appOrigin(name)) {
+      return answer(403, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store', 'Strict-Transport-Security': STRICT, Connection: 'close' }, '')
+    }
+    if (res) {
+      res.setHeader('Strict-Transport-Security', STRICT)
+      res.once('finish', () => armHead(socket))
+    }
+    return { proxy, who }
+  }
+  const appsHttp = http.createServer({ maxHeaderSize: PIPE_HEADER_BYTES }, oneConnection('a request to a shared page', (req, res) => {
+    const ok = appGate(req, res)
+    if (ok) ok.proxy.emit('request', req, res)
+  }))
+  appsHttp.on('upgrade', oneConnection('an upgrade to a shared page', (req, socket, head) => {
+    const ok = appGate(req, null)
+    if (ok) ok.proxy.emit('upgrade', req, socket, head)
+  }))
+  appsHttp.on('clientError', (e, socket) => socket.destroy())
   let closing = false
   function acceptPipe(socket, info) {
     const i = info || {}
     const address = typeof i.address === 'string' && i.address ? i.address.slice(0, 100) : null
     const servername = typeof i.servername === 'string' ? i.servername : socket.servername
     const admitted = socket.pipeAdmitted === true
-    if (closing || !pipeHost || !address || typeof servername !== 'string' || servername.toLowerCase() !== pipeName() ||
+    const name = typeof servername === 'string' ? servername.toLowerCase() : null
+    const app = !!name && name !== pipeName() && pipeApps.has(name)
+    if (closing || !pipeHost || !address || !name || (name !== pipeName() && !app) ||
       (admitted ? socket.destroyed || !door.has(socket) || socket.pipeAddress !== address : !door.connect(address, socket))) {
       socket.destroy()
       return false
     }
     if (!admitted) counted(socket, address)
     armHead(socket)
+    if (app) {
+      socket.appName = name
+      appsHttp.emit('connection', socket)
+      return true
+    }
     pipeHttp.emit('connection', socket)
     return true
   }
@@ -1570,6 +1874,7 @@ function createServer(opts) {
     const h = normHost(host)
     if (h === pipeHost) return
     pipeHost = h
+    pipeApps.forget()
     for (const s of pipeSockets) s.destroy()
     for (const ws of wss.clients) if (ws.via === 'pipe') ws.terminate()
   }
@@ -1579,7 +1884,7 @@ function createServer(opts) {
     const file = hooksLib.settingsPath()
     try { settings = JSON.parse(fs.readFileSync(file, 'utf8')) } catch {  }
     const kinds = [...hooksLib.kinds(settings)]
-    const signIn = process.platform === 'win32' ? autostart.signInStatus(o.startupDir) : { on: false, kind: null, files: [] }
+    const signIn = process.platform === 'win32' || process.platform === 'darwin' ? autostart.signInStatus(o.startupDir) : { on: false, kind: null, files: [] }
     let version = null
     try { version = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8')).version } catch {  }
     return {
@@ -1592,11 +1897,11 @@ function createServer(opts) {
     }
   }
   const pipe = o.pipeDir === null ? null : new PipeService({
-    dir: o.pipeDir || path.join(DATA, 'pipe'), app: { acceptPipe, admitPipe, setPipeHost }, log, services: o.pipeServices,
+    dir: o.pipeDir || path.join(DATA, 'pipe'), app: { acceptPipe, admitPipe, setPipeHost }, apps: pipeApps, log, services: o.pipeServices,
     version: require('../package.json').version,
     notify: (payload) => { for (const d of push.devices()) push.notify(d.id, payload, false).catch(() => {}) },
   })
-  const pipeStatus = (ws) => Object.assign(pipe ? pipe.status() : { setUp: false, on: false, state: 'off', problem: null, host: null, phoneAddress: null, cert: null, watch: null, warning: null },
+  const pipeStatus = (ws) => Object.assign(pipe ? pipe.status() : { setUp: false, on: false, state: 'off', problem: null, host: null, phoneAddress: null, cert: null, watch: null, warning: null, pagesSeparate: false },
     { canTurnOn: !ws || ws.via !== 'pipe' })
   if (pipe) {
     pipe.on('change', () => { for (const ws of wss.clients) send(ws, Object.assign({ type: 'pipe' }, pipeStatus(ws))) })
@@ -1605,11 +1910,21 @@ function createServer(opts) {
   }
 
   const servers = []
+  function inTime(req, res) {
+    const url = urlOf(req)
+    if (url && url.pathname === '/upload') return
+    const t = setTimeout(() => { if (!req.complete) req.socket.destroy() }, door.limits.requestMs)
+    t.unref()
+    res.once('close', () => clearTimeout(t))
+    req.once('end', () => clearTimeout(t))
+  }
   function listen(hosts, port, opts) {
     const proxied = !!(opts && opts.proxied)
     const via = proxied ? 'tailnet' : 'local'
     return Promise.all(hosts.map((host) => new Promise((resolve, reject) => {
-      const srv = http.createServer(oneConnection('a request', (req, res) => handle(req, res, via)))
+      const srv = http.createServer({ maxHeaderSize: PIPE_HEADER_BYTES, headersTimeout: door.limits.headersMs, requestTimeout: UPLOAD_REQUEST_MS,
+        connectionsCheckingInterval: Math.min(1000, door.limits.headersMs) }, oneConnection('a request', (req, res) => { inTime(req, res); handle(req, res, via) }))
+      capConnections(srv, LOCAL_CONNECTIONS, LOCAL_CONNECTIONS_PER_ADDRESS)
       srv.on('upgrade', oneConnection('an upgrade', (req, socket, head) => upgrade(req, socket, head, via)))
       srv.once('error', reject)
       srv.listen(port, host, () => {
@@ -1636,7 +1951,7 @@ function createServer(opts) {
     for (const ws of wss.clients) ws.terminate()
     return Promise.all([sharing.stopAll().catch(() => {}).then(() => Promise.all(servers.map((s) => new Promise((r) => s.close(() => r())))))].concat(actions.close()))
   }
-  return { hub, chats, remote, schedules, token, hookSecret, listen, close, acceptPipe, admitPipe, setPipeHost, pipeHost: () => pipeHost, pipe, door, playground, rescan, files, gitReader, sharing, localApps, snapshots, pcAccess, pcScreen, actions }
+  return { hub, chats, remote, schedules, token, hookSecret, listen, close, acceptPipe, admitPipe, setPipeHost, pipeHost: () => pipeHost, pipeApps, appsHttp, pipe, door, playground, rescan, files, gitReader, sharing, localApps, snapshots, pcAccess, pcScreen, actions }
 }
 
 function fileLog(file, max) {
@@ -1671,7 +1986,7 @@ if (require.main === module) {
   const background = process.argv.includes('--background')
   let out = (s) => console.log(s)
   if (background) {
-    fs.mkdirSync(DATA, { recursive: true })
+    ownDataFolder(DATA)
     const logFile = path.join(DATA, 'hub.log')
     out = fileLog(logFile, 1024 * 1024)
     const info = require('./autostart').processInfo(process.pid)
@@ -1687,6 +2002,7 @@ if (require.main === module) {
     keepRunning((s) => out(background ? s : stamp() + '  ' + s))
     const tls = require('./https').status(PROXY_PORT)
     const link = (base) => base + (background ? '' : '/?t=' + app.token)
+    out(features.logLine())
     out('Awaydesk is running.' + (background ? ' New devices sign in with a code from npm run pair.' : ' Open one of these on your device or this PC (keep the link private):'))
     if (tls.on) out('  ' + link(tls.url) + '   (HTTPS, installs as an app)')
     for (const b of bound) out('  ' + link('http://' + b.host + ':' + b.port))
@@ -1709,4 +2025,4 @@ if (require.main === module) {
   for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK']) process.on(sig, quit)
 }
 
-module.exports = { createServer, keepRunning, fileLog, tailscaleAddresses, loadToken, loadHookSecret, PORT, PROXY_PORT, DATA }
+module.exports = { createServer, UNEXPECTED, tidyFor, protocolKey, capConnections, keepRunning, fileLog, tailscaleAddresses, loadToken, loadHookSecret, ownDataFolder, PORT, PROXY_PORT, DATA }
